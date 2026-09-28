@@ -522,10 +522,6 @@ body.modal-open {
 
 <body>
 
-<!-- =========================================================
-     HEADER
-========================================================= -->
-
 <div class="header">
   <h1>Sugar Tree Okinawa</h1>
   <p>出退勤管理システム</p>
@@ -735,8 +731,6 @@ body.modal-open {
 
     </div>
 
-    <!-- MANAGER NAV -->
-
     <div class="manager-nav">
 
       <button
@@ -862,6 +856,15 @@ body.modal-open {
           class="btn btn-light"
           onclick="downloadMonthlyCSV()">
           月間CSV出力
+        </button>
+
+        <!-- NEW: MONTHLY DAILY SHIFT CSV -->
+
+        <button
+          type="button"
+          class="btn btn-secondary"
+          onclick="downloadMonthlyDailyShiftCSV()">
+          📊 月間勤務シフトCSV
         </button>
 
       </div>
@@ -1041,8 +1044,6 @@ body.modal-open {
       </button>
 
     </div>
-
-    <!-- NEW: HISTORY DOWNLOAD BUTTON -->
 
     <div style="margin-top:10px">
 
@@ -3779,8 +3780,6 @@ function employeeManagementCard(
           📅 勤務履歴
         </button>
 
-        <!-- NEW DOWNLOAD BUTTON -->
-
         <button
           type="button"
           class="btn btn-small btn-light"
@@ -5448,8 +5447,324 @@ async function downloadMonthlyCSV() {
 
 /* =========================================================
    NEW:
+   MONTHLY DAILY SHIFT SUMMARY CSV
+========================================================= */
+
+async function downloadMonthlyDailyShiftCSV() {
+
+  const month =
+    document
+      .getElementById(
+        "payrollMonth"
+      )
+      .value ||
+    getJapanMonth();
+
+  try {
+
+    const nextMonth =
+      getNextMonth(
+        month
+      );
+
+    const records =
+      await supabaseRequest(
+        "attendance",
+        "GET",
+        `?select=*&work_date=gte.${encodeURIComponent(month + "-01")}&work_date=lt.${encodeURIComponent(nextMonth + "-01")}&order=work_date.asc`
+      );
+
+    const uniqueRecords =
+      dedupeAttendanceRecords(
+        records
+      );
+
+    const rows = [
+
+      [
+        "日付",
+        "スタッフ名",
+        "出勤",
+        "退勤",
+        "休憩（分）",
+        "実働時間",
+        "時給",
+        "概算給与",
+        "勤務状態"
+      ]
+
+    ];
+
+    /*
+      Sort by date first, then staff name.
+    */
+
+    const sortedRecords =
+      uniqueRecords
+        .slice()
+        .sort(
+          (a, b) => {
+
+            const dateCompare =
+              String(
+                a.work_date || ""
+              ).localeCompare(
+                String(
+                  b.work_date || ""
+                )
+              );
+
+            if (
+              dateCompare !== 0
+            ) {
+
+              return dateCompare;
+
+            }
+
+            const employeeA =
+              employees.find(
+                e =>
+                  String(e.id) ===
+                  String(a.employee_id)
+              );
+
+            const employeeB =
+              employees.find(
+                e =>
+                  String(e.id) ===
+                  String(b.employee_id)
+              );
+
+            return String(
+              employeeA?.name || ""
+            ).localeCompare(
+              String(
+                employeeB?.name || ""
+              ),
+              "ja"
+            );
+
+          }
+        );
+
+    sortedRecords.forEach(
+      record => {
+
+        const employee =
+          employees.find(
+            e =>
+              String(e.id) ===
+              String(record.employee_id)
+          );
+
+        if (!employee) {
+          return;
+        }
+
+        const minutes =
+          calculateWorkMinutes(
+            record
+          );
+
+        const rate =
+          Number(
+            employee.hourly_rate || 0
+          );
+
+        const completed =
+          !!(
+            record.clock_in &&
+            record.clock_out
+          );
+
+        const incomplete =
+          !!(
+            record.clock_in &&
+            !record.clock_out
+          );
+
+        const zeroHours =
+          !record.clock_in &&
+          !record.clock_out;
+
+        const pay =
+          completed
+            ? Math.round(
+                minutes /
+                60 *
+                rate
+              )
+            : "";
+
+        let status =
+          "0時間";
+
+        if (completed) {
+
+          status =
+            "完了";
+
+        } else if (incomplete) {
+
+          status =
+            "未完了";
+
+        }
+
+        rows.push([
+
+          record.work_date,
+
+          employee.name,
+
+          record.clock_in
+            ? formatDateTimeJapan(
+                record.clock_in
+              )
+            : "",
+
+          record.clock_out
+            ? formatDateTimeJapan(
+                record.clock_out
+              )
+            : "",
+
+          record.break_minutes || 0,
+
+          completed
+            ? formatMinutes(
+                minutes
+              )
+            : "",
+
+          rate,
+
+          pay,
+
+          status
+
+        ]);
+
+      }
+    );
+
+    /*
+      Add a small monthly summary at the bottom.
+    */
+
+    rows.push([]);
+
+    rows.push([
+      "月間勤務シフト集計",
+      month
+    ]);
+
+    let totalMinutes =
+      0;
+
+    let totalPayroll =
+      0;
+
+    let completedCount =
+      0;
+
+    let incompleteCount =
+      0;
+
+    uniqueRecords.forEach(
+      record => {
+
+        if (
+          record.clock_in &&
+          record.clock_out
+        ) {
+
+          const employee =
+            employees.find(
+              e =>
+                String(e.id) ===
+                String(record.employee_id)
+            );
+
+          if (!employee) return;
+
+          const minutes =
+            calculateWorkMinutes(
+              record
+            ) || 0;
+
+          const rate =
+            Number(
+              employee.hourly_rate || 0
+            );
+
+          totalMinutes +=
+            minutes;
+
+          totalPayroll +=
+            minutes /
+            60 *
+            rate;
+
+          completedCount++;
+
+        } else if (
+          record.clock_in
+        ) {
+
+          incompleteCount++;
+
+        }
+
+      }
+    );
+
+    rows.push([
+      "完了勤務数",
+      completedCount
+    ]);
+
+    rows.push([
+      "実働時間",
+      formatMinutes(
+        totalMinutes
+      )
+    ]);
+
+    rows.push([
+      "概算給与合計",
+      Math.round(
+        totalPayroll
+      )
+    ]);
+
+    rows.push([
+      "未完了勤務数",
+      incompleteCount
+    ]);
+
+    downloadCSV(
+      rows,
+      `SugarTree_月間勤務シフト_${month}.csv`
+    );
+
+  } catch (error) {
+
+    console.error(error);
+
+    alert(
+      "月間勤務シフトCSVの出力に失敗しました。\n" +
+      error.message
+    );
+
+  }
+
+}
+
+
+/* =========================================================
    INDIVIDUAL STAFF HISTORY CSV
-   ALL HISTORY
 ========================================================= */
 
 async function downloadEmployeeHistoryCSV(
@@ -5607,7 +5922,6 @@ async function downloadEmployeeHistoryCSV(
 
 
 /* =========================================================
-   NEW:
    CURRENT STAFF / CURRENT MONTH CSV
 ========================================================= */
 
@@ -5639,7 +5953,6 @@ async function downloadCurrentStaffHistoryMonthCSV() {
 
 
 /* =========================================================
-   NEW:
    CURRENT STAFF / ALL HISTORY CSV
 ========================================================= */
 
@@ -5663,7 +5976,6 @@ async function downloadCurrentStaffHistoryCSV() {
 
 
 /* =========================================================
-   NEW:
    INDIVIDUAL STAFF MONTH CSV
 ========================================================= */
 
@@ -5838,10 +6150,6 @@ async function downloadEmployeeHistoryMonthCSV(
       }
     );
 
-    /*
-      Add monthly summary at the bottom.
-    */
-
     rows.push([]);
 
     rows.push([
@@ -5964,16 +6272,7 @@ function downloadCSV(
       a
     );
 
-    /*
-      Main download method.
-    */
-
     a.click();
-
-    /*
-      Keep the URL alive slightly longer.
-      This helps some mobile browsers.
-    */
 
     setTimeout(
       () => {
@@ -5994,13 +6293,6 @@ function downloadCSV(
       "CSV download error:",
       error
     );
-
-    /*
-      Fallback:
-      open CSV in a new browser tab.
-      The user can then use Share / Save
-      on iPhone or iPad.
-    */
 
     try {
 
@@ -6348,12 +6640,6 @@ document.addEventListener(
 
 async function initializeApp() {
 
-  /*
-    Force every modal to hidden.
-    This prevents invisible overlays
-    from blocking buttons.
-  */
-
   document
     .querySelectorAll(
       ".modal-overlay"
@@ -6507,7 +6793,12 @@ window.downloadDailyCSV =
 window.downloadMonthlyCSV =
   downloadMonthlyCSV;
 
-/* NEW DOWNLOAD FUNCTIONS */
+/* NEW: MONTHLY DAILY SHIFT CSV */
+
+window.downloadMonthlyDailyShiftCSV =
+  downloadMonthlyDailyShiftCSV;
+
+/* EXISTING DOWNLOAD FUNCTIONS */
 
 window.downloadEmployeeHistoryCSV =
   downloadEmployeeHistoryCSV;
