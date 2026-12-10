@@ -517,7 +517,38 @@ td {
 body.modal-open {
   overflow: hidden;
 }
+
+
+/* =========================
+   SHIFT MANAGEMENT (NEW)
+========================= */
+.shift-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.shift-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  gap: 10px;
+  margin: 12px 0;
+}
+.shift-summary-box {
+  background: #f5f5f5;
+  border-radius: 10px;
+  padding: 13px;
+}
+.shift-summary-box .label { color: #666; font-size: 12px; }
+.shift-summary-box .value { font-size: 21px; font-weight: bold; margin-top: 4px; }
+.shift-off { color: #777; font-weight: bold; }
+.shift-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.shift-actions .btn { margin: 2px; }
+@media(max-width:650px) {
+  .shift-form-grid { grid-template-columns: 1fr; }
+}
+
 </style>
+<script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
 </head>
 
 <body>
@@ -748,6 +779,13 @@ body.modal-open {
       </button>
 
       <button
+        id="tabShift"
+        type="button"
+        onclick="showManagerTab('shift')">
+        📅 シフト管理
+      </button>
+
+      <button
         id="tabStaff"
         type="button"
         onclick="showManagerTab('staff')">
@@ -875,6 +913,92 @@ body.modal-open {
           読み込み中...
         </div>
 
+      </div>
+
+    </div>
+
+    <!-- =====================================================
+         SHIFT MANAGEMENT (NEW - SEPARATE FROM ATTENDANCE)
+    ====================================================== -->
+
+    <div id="managerShiftTab" class="hidden">
+
+      <div class="card">
+        <h2>📅 シフト管理</h2>
+        <p class="employee-meta">既存スタッフを選択してシフトを入力します。出退勤・給与計算の既存データには影響しません。</p>
+        <div class="shift-form-grid">
+          <div class="form-group">
+            <label>開始日</label>
+            <input id="shiftRangeStart" type="date">
+          </div>
+          <div class="form-group">
+            <label>終了日</label>
+            <input id="shiftRangeEnd" type="date">
+          </div>
+        </div>
+        <div class="shift-actions">
+          <button type="button" class="btn btn-primary" onclick="loadShiftSchedule()">シフト表を表示</button>
+          <button type="button" class="btn btn-success" onclick="exportShiftExcel()">📊 Excel出力</button>
+          <button type="button" class="btn btn-secondary" onclick="printShiftPDF()">📄 PDF / 印刷</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3 id="shiftFormTitle">＋ シフト入力</h3>
+        <input id="shiftEditId" type="hidden">
+        <div class="shift-form-grid">
+          <div class="form-group">
+            <label>勤務日</label>
+            <input id="shiftDate" type="date">
+          </div>
+          <div class="form-group">
+            <label>スタッフ</label>
+            <select id="shiftEmployee"></select>
+          </div>
+          <div class="form-group">
+            <label>勤務区分</label>
+            <select id="shiftStatus" onchange="toggleShiftTimeFields()">
+              <option value="work">勤務</option>
+              <option value="off">OFF</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>休憩時間（分）</label>
+            <input id="shiftBreakMinutes" type="number" min="0" step="1" value="60">
+          </div>
+          <div class="form-group">
+            <label>開始時間</label>
+            <input id="shiftStartTime" type="time" value="10:00">
+          </div>
+          <div class="form-group">
+            <label>終了時間</label>
+            <input id="shiftEndTime" type="time" value="19:00">
+          </div>
+        </div>
+        <div class="form-group">
+          <label style="display:flex;align-items:center;gap:8px;font-weight:normal">
+            <input id="shiftStatutoryHoliday" type="checkbox" style="width:auto">
+            法定休日として扱う（休日労働35%割増の予測）
+          </label>
+        </div>
+        <div class="shift-actions">
+          <button type="button" class="btn btn-primary" onclick="saveShift()">シフトを保存</button>
+          <button type="button" class="btn btn-light" onclick="resetShiftForm()">入力をクリア</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>💴 給与予測</h3>
+        <div id="shiftPayrollSummary" class="shift-summary-grid">
+          <div class="empty">シフト表を読み込むと給与予測が表示されます。</div>
+        </div>
+        <div id="shiftPayrollByEmployee"></div>
+        <div class="notice">予測額は登録されたシフト・現在の個別時給をもとにした概算です。税金・社会保険料等は含みません。時間外・深夜・法定休日の割増は法定基準を参考に推計します。週の起算日や休憩の実際の取得時間等により実際の給与と異なる場合があります。</div>
+      </div>
+
+      <div class="card">
+        <h3 id="shiftTableTitle">シフト一覧</h3>
+        <div id="shiftScheduleList"><div class="empty">期間を選択して「シフト表を表示」を押してください。</div></div>
       </div>
 
     </div>
@@ -2620,6 +2744,15 @@ function showManagerTab(
 
   document
     .getElementById(
+      "managerShiftTab"
+    )
+    .classList.toggle(
+      "hidden",
+      tab !== "shift"
+    );
+
+  document
+    .getElementById(
       "tabDaily"
     )
     .classList.toggle(
@@ -2645,6 +2778,15 @@ function showManagerTab(
       tab === "staff"
     );
 
+  document
+    .getElementById(
+      "tabShift"
+    )
+    .classList.toggle(
+      "active",
+      tab === "shift"
+    );
+
   if (
     tab === "daily"
   ) {
@@ -2666,6 +2808,14 @@ function showManagerTab(
   ) {
 
     renderEmployeeManagement();
+
+  }
+
+  if (
+    tab === "shift"
+  ) {
+
+    initializeShiftManager();
 
   }
 
@@ -6787,6 +6937,17 @@ window.changeHistoryMonth =
 window.loadPayroll =
   loadPayroll;
 
+/* NEW: SHIFT MANAGEMENT */
+window.initializeShiftManager = initializeShiftManager;
+window.loadShiftSchedule = loadShiftSchedule;
+window.saveShift = saveShift;
+window.resetShiftForm = resetShiftForm;
+window.toggleShiftTimeFields = toggleShiftTimeFields;
+window.editShift = editShift;
+window.deleteShift = deleteShift;
+window.exportShiftExcel = exportShiftExcel;
+window.printShiftPDF = printShiftPDF;
+
 window.downloadDailyCSV =
   downloadDailyCSV;
 
@@ -6818,6 +6979,383 @@ window.changeManagerPin =
 window.closeModal =
   closeModal;
 
+
+/* =========================================================
+   SHIFT MANAGEMENT (NEW - ISOLATED FROM ATTENDANCE)
+========================================================= */
+
+let shiftRecords = [];
+
+function shiftDateAdd(dateString, days) {
+  const [y, m, d] = dateString.split("-").map(Number);
+  const date = new Date(Date.UTC(y, m - 1, d));
+  date.setUTCDate(date.getUTCDate() + days);
+  return `${date.getUTCFullYear()}-${String(date.getUTCMonth()+1).padStart(2,"0")}-${String(date.getUTCDate()).padStart(2,"0")}`;
+}
+
+function initializeShiftManager() {
+  const today = getJapanDate();
+  const start = document.getElementById("shiftRangeStart");
+  const end = document.getElementById("shiftRangeEnd");
+  const date = document.getElementById("shiftDate");
+  if (!start.value) start.value = today;
+  if (!end.value) end.value = shiftDateAdd(start.value, 13);
+  if (!date.value) date.value = start.value;
+  renderShiftEmployeeOptions();
+  loadShiftSchedule();
+}
+
+function renderShiftEmployeeOptions() {
+  const select = document.getElementById("shiftEmployee");
+  if (!select) return;
+  const current = select.value;
+  const active = employees.filter(e => e.active !== false);
+  select.innerHTML = active.map(e => `<option value="${escapeHtml(String(e.id))}">${escapeHtml(e.name)}</option>`).join("");
+  if (active.some(e => String(e.id) === current)) select.value = current;
+}
+
+function toggleShiftTimeFields() {
+  const off = document.getElementById("shiftStatus").value === "off";
+  ["shiftBreakMinutes", "shiftStartTime", "shiftEndTime", "shiftStatutoryHoliday"].forEach(id => {
+    document.getElementById(id).disabled = off;
+  });
+}
+
+function resetShiftForm() {
+  document.getElementById("shiftEditId").value = "";
+  document.getElementById("shiftFormTitle").textContent = "＋ シフト入力";
+  document.getElementById("shiftStatus").value = "work";
+  document.getElementById("shiftBreakMinutes").value = 60;
+  document.getElementById("shiftStartTime").value = "10:00";
+  document.getElementById("shiftEndTime").value = "19:00";
+  document.getElementById("shiftStatutoryHoliday").checked = false;
+  document.getElementById("shiftDate").value = document.getElementById("shiftRangeStart").value || getJapanDate();
+  toggleShiftTimeFields();
+}
+
+async function loadShiftSchedule() {
+  const start = document.getElementById("shiftRangeStart").value;
+  const end = document.getElementById("shiftRangeEnd").value;
+  const list = document.getElementById("shiftScheduleList");
+  if (!start || !end || start > end) {
+    alert("開始日と終了日を正しく選択してください。");
+    return;
+  }
+  list.innerHTML = "シフトを読み込み中...";
+  try {
+    shiftRecords = await supabaseRequest(
+      "shift_schedules",
+      "GET",
+      `?select=*&work_date=gte.${encodeURIComponent(start)}&work_date=lte.${encodeURIComponent(end)}&order=work_date.asc,employee_name.asc`
+    );
+    renderShiftSchedule();
+  } catch (error) {
+    console.error(error);
+    list.innerHTML = `<div class="notice">シフト読み込みエラー：${escapeHtml(error.message)}<br>Supabaseに shift_schedules テーブルを作成するSQLを実行してください。</div>`;
+    document.getElementById("shiftPayrollSummary").innerHTML = "";
+    document.getElementById("shiftPayrollByEmployee").innerHTML = "";
+  }
+}
+
+async function saveShift() {
+  const id = document.getElementById("shiftEditId").value;
+  const employeeId = document.getElementById("shiftEmployee").value;
+  const workDate = document.getElementById("shiftDate").value;
+  const status = document.getElementById("shiftStatus").value;
+  const employee = employees.find(e => String(e.id) === String(employeeId));
+  if (!employeeId || !employee) return alert("スタッフを選択してください。");
+  if (!workDate) return alert("勤務日を選択してください。");
+  const payload = {
+    employee_id: String(employee.id),
+    employee_name: employee.name,
+    work_date: workDate,
+    status,
+    start_time: status === "off" ? null : document.getElementById("shiftStartTime").value,
+    end_time: status === "off" ? null : document.getElementById("shiftEndTime").value,
+    break_minutes: status === "off" ? 0 : Number(document.getElementById("shiftBreakMinutes").value || 0),
+    is_statutory_holiday: status === "off" ? false : document.getElementById("shiftStatutoryHoliday").checked
+  };
+  if (status === "work") {
+    if (!payload.start_time || !payload.end_time) return alert("開始時間と終了時間を入力してください。");
+    if (!Number.isInteger(payload.break_minutes) || payload.break_minutes < 0) return alert("休憩時間は0以上の整数で入力してください。");
+    if (payload.start_time === payload.end_time) return alert("開始時間と終了時間が同じです。24時間勤務の場合を除き、時間を確認してください。");
+  }
+  try {
+    if (id) {
+      await supabaseRequest("shift_schedules", "PATCH", `?id=eq.${encodeURIComponent(id)}`, payload);
+    } else {
+      await supabaseRequest(
+        "shift_schedules",
+        "POST",
+        "?on_conflict=employee_id,work_date",
+        payload,
+        { Prefer: "resolution=merge-duplicates,return=representation" }
+      );
+    }
+    resetShiftForm();
+    await loadShiftSchedule();
+    alert("シフトを保存しました。");
+  } catch (error) {
+    console.error(error);
+    alert("シフト保存に失敗しました。\n" + error.message + "\nSupabaseのSQL設定を確認してください。");
+  }
+}
+
+function editShift(id) {
+  const row = shiftRecords.find(r => String(r.id) === String(id));
+  if (!row) return;
+  document.getElementById("shiftEditId").value = row.id;
+  document.getElementById("shiftFormTitle").textContent = "シフト編集";
+  document.getElementById("shiftDate").value = row.work_date;
+  document.getElementById("shiftEmployee").value = String(row.employee_id);
+  document.getElementById("shiftStatus").value = row.status || "work";
+  document.getElementById("shiftBreakMinutes").value = row.break_minutes || 0;
+  document.getElementById("shiftStartTime").value = row.start_time || "10:00";
+  document.getElementById("shiftEndTime").value = row.end_time || "19:00";
+  document.getElementById("shiftStatutoryHoliday").checked = !!row.is_statutory_holiday;
+  toggleShiftTimeFields();
+  document.getElementById("shiftFormTitle").scrollIntoView({ behavior: "smooth", block: "center" });
+}
+
+async function deleteShift(id) {
+  if (!confirm("このシフトを削除しますか？")) return;
+  try {
+    await supabaseRequest("shift_schedules", "DELETE", `?id=eq.${encodeURIComponent(id)}`);
+    await loadShiftSchedule();
+  } catch (error) {
+    alert("削除に失敗しました。\n" + error.message);
+  }
+}
+
+function shiftGrossMinutes(row) {
+  if (!row.start_time || !row.end_time || row.status === "off") return 0;
+  const toMin = t => Number(t.slice(0,2)) * 60 + Number(t.slice(3,5));
+  let duration = toMin(row.end_time) - toMin(row.start_time);
+  if (duration <= 0) duration += 1440;
+  return Math.max(0, duration);
+}
+
+function shiftNightGrossMinutes(row) {
+  if (!row.start_time || !row.end_time || row.status === "off") return 0;
+  const toMin = t => Number(t.slice(0,2)) * 60 + Number(t.slice(3,5));
+  const start = toMin(row.start_time);
+  let end = toMin(row.end_time);
+  if (end <= start) end += 1440;
+  let total = 0;
+  for (let day = -1; day <= 1; day++) {
+    const nightStart = day * 1440 + 1320;
+    const nightEnd = day * 1440 + 1740;
+    total += Math.max(0, Math.min(end, nightEnd) - Math.max(start, nightStart));
+  }
+  return total;
+}
+
+function mondayWeekKey(dateString) {
+  const [y,m,d] = dateString.split("-").map(Number);
+  const dt = new Date(Date.UTC(y,m-1,d));
+  const day = (dt.getUTCDay() + 6) % 7;
+  dt.setUTCDate(dt.getUTCDate() - day);
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth()+1).padStart(2,"0")}-${String(dt.getUTCDate()).padStart(2,"0")}`;
+}
+
+function calculateShiftProjection(records) {
+  const rows = records.map(r => {
+    const gross = shiftGrossMinutes(r);
+    const breakMin = Math.min(gross, Math.max(0, Number(r.break_minutes || 0)));
+    const net = r.status === "off" ? 0 : Math.max(0, gross - breakMin);
+    const nightGross = shiftNightGrossMinutes(r);
+    const daytimeGross = Math.max(0, gross - nightGross);
+    // Break placement is not entered in this version: assume breaks are taken in daytime first.
+    const night = Math.max(0, nightGross - Math.max(0, breakMin - daytimeGross));
+    const employee = employees.find(e => String(e.id) === String(r.employee_id));
+    return {
+      ...r,
+      employeeName: employee?.name || r.employee_name || "（削除済みスタッフ）",
+      rate: Number(employee?.hourly_rate || 0),
+      netMinutes: net,
+      nightMinutes: Math.min(net, night),
+      dailyOvertimeMinutes: 0,
+      weeklyOvertimeMinutes: 0,
+      over60Minutes: 0,
+      projectedPay: 0
+    };
+  }).sort((a,b) => `${a.work_date} ${a.start_time || ""}`.localeCompare(`${b.work_date} ${b.start_time || ""}`));
+
+  const groups = (keyFn) => {
+    const map = new Map();
+    rows.forEach(r => {
+      if (r.status === "off" || r.is_statutory_holiday || !r.netMinutes) return;
+      const key = keyFn(r);
+      if (!map.has(key)) map.set(key, []);
+      map.get(key).push(r);
+    });
+    return map;
+  };
+
+  // Daily overtime: over 8 net hours per employee per calendar day.
+  for (const dayRows of groups(r => `${r.employee_id}|${r.work_date}`).values()) {
+    let extra = Math.max(0, dayRows.reduce((sum,r) => sum + r.netMinutes, 0) - 480);
+    for (const r of dayRows.slice().reverse()) {
+      const n = Math.min(r.netMinutes, extra);
+      r.dailyOvertimeMinutes += n;
+      extra -= n;
+    }
+  }
+
+  // Weekly overtime: over 40 hours in a Monday-Sunday week, excluding daily overtime already counted.
+  for (const weekRows of groups(r => `${r.employee_id}|${mondayWeekKey(r.work_date)}`).values()) {
+    const total = weekRows.reduce((sum,r) => sum + r.netMinutes, 0);
+    const dailyOT = weekRows.reduce((sum,r) => sum + r.dailyOvertimeMinutes, 0);
+    let extra = Math.max(0, total - dailyOT - 2400);
+    for (const r of weekRows.slice().reverse()) {
+      const available = Math.max(0, r.netMinutes - r.dailyOvertimeMinutes - r.weeklyOvertimeMinutes);
+      const n = Math.min(available, extra);
+      r.weeklyOvertimeMinutes += n;
+      extra -= n;
+    }
+  }
+
+  // Monthly 60-hour overtime threshold, based on shifts entered in the selected schedule data.
+  const monthGroups = groups(r => `${r.employee_id}|${r.work_date.slice(0,7)}`);
+  for (const monthRows of monthGroups.values()) {
+    let cumulative = 0;
+    for (const r of monthRows) {
+      const overtime = r.dailyOvertimeMinutes + r.weeklyOvertimeMinutes;
+      r.over60Minutes = Math.max(0, cumulative + overtime - 3600) - Math.max(0, cumulative - 3600);
+      cumulative += overtime;
+    }
+  }
+
+  rows.forEach(r => {
+    const overtime = r.dailyOvertimeMinutes + r.weeklyOvertimeMinutes;
+    const holidayPremium = r.is_statutory_holiday ? r.netMinutes * r.rate * 0.35 : 0;
+    const overtimePremium = overtime * r.rate * 0.25;
+    const over60Premium = r.over60Minutes * r.rate * 0.25;
+    const nightPremium = r.nightMinutes * r.rate * 0.25;
+    r.projectedPay = r.netMinutes * r.rate + holidayPremium + overtimePremium + over60Premium + nightPremium;
+  });
+
+  return rows;
+}
+
+function yen(value) {
+  return `¥${Math.round(value || 0).toLocaleString("ja-JP")}`;
+}
+
+function formatShiftHours(minutes) {
+  const n = Number(minutes || 0);
+  return `${Math.floor(n/60)}時間${String(n%60).padStart(2,"0")}分`;
+}
+
+function renderShiftSchedule() {
+  const list = document.getElementById("shiftScheduleList");
+  const start = document.getElementById("shiftRangeStart").value;
+  const end = document.getElementById("shiftRangeEnd").value;
+  const calc = calculateShiftProjection(shiftRecords);
+  const totalMinutes = calc.reduce((s,r) => s + r.netMinutes, 0);
+  const totalPay = calc.reduce((s,r) => s + r.projectedPay, 0);
+  const totalOT = calc.reduce((s,r) => s + r.dailyOvertimeMinutes + r.weeklyOvertimeMinutes, 0);
+  const totalNight = calc.reduce((s,r) => s + r.nightMinutes, 0);
+  document.getElementById("shiftTableTitle").textContent = `シフト一覧（${formatJapanDate(start)} ～ ${formatJapanDate(end)}）`;
+  document.getElementById("shiftPayrollSummary").innerHTML = `
+    <div class="shift-summary-box"><div class="label">予定実働時間</div><div class="value">${formatShiftHours(totalMinutes)}</div></div>
+    <div class="shift-summary-box"><div class="label">時間外労働（予測）</div><div class="value">${formatShiftHours(totalOT)}</div></div>
+    <div class="shift-summary-box"><div class="label">深夜労働（予測）</div><div class="value">${formatShiftHours(totalNight)}</div></div>
+    <div class="shift-summary-box"><div class="label">給与予測合計</div><div class="value">${yen(totalPay)}</div></div>`;
+
+  const byEmployee = new Map();
+  calc.forEach(r => {
+    if (!byEmployee.has(String(r.employee_id))) byEmployee.set(String(r.employee_id), {name:r.employeeName,minutes:0,pay:0,ot:0,night:0});
+    const x = byEmployee.get(String(r.employee_id));
+    x.minutes += r.netMinutes; x.pay += r.projectedPay; x.ot += r.dailyOvertimeMinutes + r.weeklyOvertimeMinutes; x.night += r.nightMinutes;
+  });
+  document.getElementById("shiftPayrollByEmployee").innerHTML = byEmployee.size ? `
+    <div class="table-wrap"><table><thead><tr><th>スタッフ</th><th>予定実働</th><th>時間外</th><th>深夜</th><th>給与予測</th></tr></thead><tbody>
+    ${Array.from(byEmployee.values()).map(x => `<tr><td>${escapeHtml(x.name)}</td><td>${formatShiftHours(x.minutes)}</td><td>${formatShiftHours(x.ot)}</td><td>${formatShiftHours(x.night)}</td><td><strong>${yen(x.pay)}</strong></td></tr>`).join("")}
+    </tbody></table></div>` : "";
+
+  if (!calc.length) {
+    list.innerHTML = `<div class="empty">この期間のシフトはまだ登録されていません。</div>`;
+    return;
+  }
+  const dates = [];
+  for (let d = start; d <= end; d = shiftDateAdd(d, 1)) dates.push(d);
+  const staffRows = employees.filter(e => e.active !== false || calc.some(r => String(r.employee_id) === String(e.id)));
+  const matrix = `<div class="table-wrap"><table><thead><tr><th>スタッフ</th>${dates.map(d => `<th>${d.slice(5).replace("-","/")}<br>${new Intl.DateTimeFormat("ja-JP",{weekday:"short",timeZone:"UTC"}).format(new Date(`${d}T12:00:00Z`))}</th>`).join("")}</tr></thead><tbody>${staffRows.map(e => `<tr><th>${escapeHtml(e.name)}</th>${dates.map(d => { const r = calc.find(x => String(x.employee_id) === String(e.id) && x.work_date === d); return `<td>${!r ? "-" : r.status === "off" ? `<span class="shift-off">OFF</span>` : `${escapeHtml((r.start_time||"").slice(0,5))}<br>～${escapeHtml((r.end_time||"").slice(0,5))}`}</td>`; }).join("")}</tr>`).join("")}</tbody></table></div>`;
+  const detail = `<h3 style="margin-top:22px">シフト詳細・給与予測</h3><div class="table-wrap"><table><thead><tr><th>日付</th><th>スタッフ</th><th>勤務</th><th>休憩</th><th>実働</th><th>時給</th><th>割増対象</th><th>給与予測</th><th>操作</th></tr></thead><tbody>
+    ${calc.map(r => {
+      const work = r.status === "off" ? `<span class="shift-off">OFF</span>` : `${escapeHtml((r.start_time||"").slice(0,5))}–${escapeHtml((r.end_time||"").slice(0,5))}${r.is_statutory_holiday ? "<br><small>法定休日</small>" : ""}`;
+      const premiums = r.status === "off" ? "-" : [r.dailyOvertimeMinutes+r.weeklyOvertimeMinutes ? `時間外 ${formatShiftHours(r.dailyOvertimeMinutes+r.weeklyOvertimeMinutes)}` : "", r.nightMinutes ? `深夜 ${formatShiftHours(r.nightMinutes)}` : "", r.is_statutory_holiday ? "休日35%" : ""].filter(Boolean).join("<br>") || "-";
+      return `<tr><td>${formatJapanDate(r.work_date)}</td><td>${escapeHtml(r.employeeName)}</td><td>${work}</td><td>${r.break_minutes||0}分</td><td>${formatShiftHours(r.netMinutes)}</td><td>${yen(r.rate)}</td><td>${premiums}</td><td><strong>${yen(r.projectedPay)}</strong></td><td><div class="shift-actions"><button class="btn btn-small btn-light" onclick="editShift('${r.id}')">編集</button><button class="btn btn-small btn-danger" onclick="deleteShift('${r.id}')">削除</button></div></td></tr>`;
+    }).join("")}
+    </tbody></table></div>`;
+  list.innerHTML = `<h3>スタッフ別シフト表</h3>${matrix}${detail}`;
+}
+
+function getShiftExportData() {
+  const rows = calculateShiftProjection(shiftRecords);
+  return rows.map(r => ({
+    "日付": r.work_date,
+    "曜日": new Intl.DateTimeFormat("ja-JP", {weekday:"short",timeZone:"UTC"}).format(new Date(`${r.work_date}T12:00:00Z`)),
+    "スタッフ名": r.employeeName,
+    "勤務区分": r.status === "off" ? "OFF" : (r.is_statutory_holiday ? "法定休日" : "勤務"),
+    "開始": r.start_time || "",
+    "終了": r.end_time || "",
+    "休憩(分)": Number(r.break_minutes || 0),
+    "実働(分)": r.netMinutes,
+    "時給(円)": r.rate,
+    "時間外(分)": r.dailyOvertimeMinutes + r.weeklyOvertimeMinutes,
+    "深夜(分)": r.nightMinutes,
+    "60時間超時間外(分)": r.over60Minutes,
+    "給与予測(円)": Math.round(r.projectedPay)
+  }));
+}
+
+function exportShiftExcel() {
+  if (typeof XLSX === "undefined") {
+    alert("Excel出力ライブラリを読み込めませんでした。インターネット接続を確認してください。");
+    return;
+  }
+  const rows = getShiftExportData();
+  if (!rows.length) return alert("出力するシフトがありません。");
+  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.json_to_sheet(rows);
+  XLSX.utils.book_append_sheet(wb, ws, "シフト表");
+  const totals = new Map();
+  rows.forEach(r => {
+    if (!totals.has(r["スタッフ名"])) totals.set(r["スタッフ名"], {"スタッフ名":r["スタッフ名"],"予定実働(分)":0,"時間外(分)":0,"深夜(分)":0,"給与予測(円)":0});
+    const x = totals.get(r["スタッフ名"]);
+    x["予定実働(分)"] += r["実働(分)"];
+    x["時間外(分)"] += r["時間外(分)"];
+    x["深夜(分)"] += r["深夜(分)"];
+    x["給与予測(円)"] += r["給与予測(円)"];
+  });
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(Array.from(totals.values())), "給与予測");
+  const start = document.getElementById("shiftRangeStart").value;
+  const end = document.getElementById("shiftRangeEnd").value;
+  XLSX.writeFile(wb, `SugarTree_シフト_${start}_${end}.xlsx`);
+}
+
+function printShiftPDF() {
+  const rows = getShiftExportData();
+  if (!rows.length) return alert("PDFにするシフトがありません。");
+  const start = document.getElementById("shiftRangeStart").value;
+  const end = document.getElementById("shiftRangeEnd").value;
+  const total = rows.reduce((s,r) => s + r["給与予測(円)"], 0);
+  const salaryMap = new Map();
+  rows.forEach(r => {
+    if (!salaryMap.has(r["スタッフ名"])) salaryMap.set(r["スタッフ名"], {name:r["スタッフ名"],minutes:0,pay:0});
+    const v = salaryMap.get(r["スタッフ名"]);
+    v.minutes += r["実働(分)"];
+    v.pay += r["給与予測(円)"];
+  });
+  const salaryRows = Array.from(salaryMap.values()).map(x => `<tr><td>${escapeHtml(x.name)}</td><td>${formatShiftHours(x.minutes)}</td><td>${yen(x.pay)}</td></tr>`).join("");
+  const htmlRows = rows.map(r => `<tr><td>${r["日付"]}</td><td>${r["曜日"]}</td><td>${escapeHtml(r["スタッフ名"])}</td><td>${r["勤務区分"] === "OFF" ? "OFF" : `${r["開始"]}–${r["終了"]}`}</td><td>${r["休憩(分)"]}</td><td>${formatShiftHours(r["実働(分)"])}</td><td>${yen(r["時給(円)"])}</td><td>${yen(r["給与予測(円)"])}</td></tr>`).join("");
+  const w = window.open("", "_blank");
+  if (!w) return alert("ポップアップがブロックされました。ポップアップを許可して再度お試しください。");
+  w.document.write(`<!DOCTYPE html><html lang="ja"><head><meta charset="UTF-8"><title>シフト表 ${start} - ${end}</title><style>body{font-family:Arial,'Yu Gothic',sans-serif;padding:20px;color:#222}h1{font-size:20px}p{font-size:12px;color:#555}table{border-collapse:collapse;width:100%;font-size:10px}th,td{border:1px solid #bbb;padding:6px;text-align:left}th{background:#eee}.total{text-align:right;font-size:16px;font-weight:bold;margin-top:18px}@media print{body{padding:0}@page{size:A4 landscape;margin:10mm}}</style></head><body><h1>Sugar Tree Okinawa｜シフト表・給与予測</h1><p>対象期間：${start} ～ ${end}</p><table><thead><tr><th>日付</th><th>曜日</th><th>スタッフ</th><th>勤務</th><th>休憩(分)</th><th>実働</th><th>時給</th><th>給与予測</th></tr></thead><tbody>${htmlRows}</tbody></table><h2>スタッフ別給与予測</h2><table><thead><tr><th>スタッフ</th><th>予定実働</th><th>給与予測</th></tr></thead><tbody>${salaryRows}</tbody></table><div class="total">給与予測合計：${yen(total)}</div><p>※ 概算です。税金・社会保険料等は含みません。時間外・深夜・法定休日の割増は登録済みシフトに基づく推計です。</p><script>window.onload=()=>window.print();<\/script></body></html>`);
+  w.document.close();
+}
 
 /* =========================================================
    START
