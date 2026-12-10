@@ -7228,11 +7228,13 @@ function calculateShiftProjection(records) {
 
   rows.forEach(r => {
     const overtime = r.dailyOvertimeMinutes + r.weeklyOvertimeMinutes;
-    const holidayPremium = r.is_statutory_holiday ? r.netMinutes * r.rate * 0.35 : 0;
-    const overtimePremium = overtime * r.rate * 0.25;
-    const over60Premium = r.over60Minutes * r.rate * 0.25;
-    const nightPremium = r.nightMinutes * r.rate * 0.25;
-    r.projectedPay = r.netMinutes * r.rate + holidayPremium + overtimePremium + over60Premium + nightPremium;
+    // hourly_rate is yen per HOUR; all duration values above are minutes.
+    const basePay = (r.netMinutes / 60) * r.rate;
+    const holidayPremium = r.is_statutory_holiday ? (r.netMinutes / 60) * r.rate * 0.35 : 0;
+    const overtimePremium = (overtime / 60) * r.rate * 0.25;
+    const over60Premium = (r.over60Minutes / 60) * r.rate * 0.25;
+    const nightPremium = (r.nightMinutes / 60) * r.rate * 0.25;
+    r.projectedPay = basePay + holidayPremium + overtimePremium + over60Premium + nightPremium;
   });
 
   return rows;
@@ -7421,19 +7423,45 @@ function printShiftPDF() {
   if (!rows.length) return alert("PDFにするシフトがありません。");
   const start = document.getElementById("shiftRangeStart").value;
   const end = document.getElementById("shiftRangeEnd").value;
-  const total = rows.reduce((s,r) => s + r["給与予測(円)"], 0);
-  const salaryMap = new Map();
+  const dates = [];
+  for (let d = start; d <= end; d = shiftDateAdd(d, 1)) dates.push(d);
+  const staff = employees.filter(e => e.active !== false || rows.some(r => r["スタッフ名"] === e.name));
+  const byKey = new Map(rows.map(r => [`${r["スタッフ名"]}|${r["日付"]}`, r]));
+  const headers = dates.map(d => {
+    const dt = new Date(`${d}T12:00:00Z`), dow = dt.getUTCDay();
+    const cls = dow === 0 ? "sun" : dow === 6 ? "sat" : "";
+    return `<th class="${cls}">${Number(d.slice(5,7))}/${Number(d.slice(8,10))}<br>(${new Intl.DateTimeFormat("ja-JP",{weekday:"short",timeZone:"UTC"}).format(dt)})</th>`;
+  }).join("");
+  const body = staff.map(e => `<tr><th class="staff">${escapeHtml(e.name)}</th>${dates.map(d => {
+    const r = byKey.get(`${e.name}|${d}`);
+    if (!r) return `<td class="empty"></td>`;
+    if (r["勤務区分"] === "OFF") return `<td class="off">OFF</td>`;
+    return `<td class="work">${escapeHtml(r["開始"])}<br>–${escapeHtml(r["終了"])}<small>休憩 ${Number(r["休憩(分)"]||0)}分</small></td>`;
+  }).join("")}</tr>`).join("");
+  const sums = new Map();
   rows.forEach(r => {
-    if (!salaryMap.has(r["スタッフ名"])) salaryMap.set(r["スタッフ名"], {name:r["スタッフ名"],minutes:0,pay:0});
-    const v = salaryMap.get(r["スタッフ名"]);
-    v.minutes += r["実働(分)"];
-    v.pay += r["給与予測(円)"];
+    if (!sums.has(r["スタッフ名"])) sums.set(r["スタッフ名"], {name:r["スタッフ名"],minutes:0,pay:0});
+    const x=sums.get(r["スタッフ名"]); x.minutes+=r["実働(分)"]; x.pay+=r["給与予測(円)"];
   });
-  const salaryRows = Array.from(salaryMap.values()).map(x => `<tr><td>${escapeHtml(x.name)}</td><td>${formatShiftHours(x.minutes)}</td><td>${yen(x.pay)}</td></tr>`).join("");
-  const htmlRows = rows.map(r => `<tr><td>${r["日付"]}</td><td>${r["曜日"]}</td><td>${escapeHtml(r["スタッフ名"])}</td><td>${r["勤務区分"] === "OFF" ? "OFF" : `${r["開始"]}–${r["終了"]}`}</td><td>${r["休憩(分)"]}</td><td>${formatShiftHours(r["実働(分)"])}</td><td>${yen(r["時給(円)"])}</td><td>${yen(r["給与予測(円)"])}</td></tr>`).join("");
-  const w = window.open("", "_blank");
-  if (!w) return alert("ポップアップがブロックされました。ポップアップを許可して再度お試しください。");
-  w.document.write(`<!DOCTYPE html><html lang="ja"><head><meta charset="UTF-8"><title>シフト表 ${start} - ${end}</title><style>body{font-family:Arial,'Yu Gothic',sans-serif;padding:20px;color:#222}h1{font-size:20px}p{font-size:12px;color:#555}table{border-collapse:collapse;width:100%;font-size:10px}th,td{border:1px solid #bbb;padding:6px;text-align:left}th{background:#eee}.total{text-align:right;font-size:16px;font-weight:bold;margin-top:18px}@media print{body{padding:0}@page{size:A4 landscape;margin:10mm}}</style></head><body><h1>Sugar Tree Okinawa｜シフト表・給与予測</h1><p>対象期間：${start} ～ ${end}</p><table><thead><tr><th>日付</th><th>曜日</th><th>スタッフ</th><th>勤務</th><th>休憩(分)</th><th>実働</th><th>時給</th><th>給与予測</th></tr></thead><tbody>${htmlRows}</tbody></table><h2>スタッフ別給与予測</h2><table><thead><tr><th>スタッフ</th><th>予定実働</th><th>給与予測</th></tr></thead><tbody>${salaryRows}</tbody></table><div class="total">給与予測合計：${yen(total)}</div><p>※ 概算です。税金・社会保険料等は含みません。時間外・深夜・法定休日の割増は登録済みシフトに基づく推計です。</p><script>window.onload=()=>window.print();<\/script></body></html>`);
+  const sumRows = Array.from(sums.values()).map(x => `<tr><td>${escapeHtml(x.name)}</td><td>${formatShiftHours(x.minutes)}</td><td>${yen(x.pay)}</td></tr>`).join("");
+  const totalMinutes=rows.reduce((a,r)=>a+r["実働(分)"],0), totalPay=rows.reduce((a,r)=>a+r["給与予測(円)"],0);
+  const w=window.open("","_blank");
+  if(!w) return alert("ポップアップがブロックされました。ポップアップを許可して再度お試しください。");
+  w.document.write(`<!DOCTYPE html><html lang="ja"><head><meta charset="UTF-8"><title>シフトカレンダー</title><style>
+  *{box-sizing:border-box}body{font-family:Arial,'Yu Gothic',sans-serif;padding:18px;color:#222}h1{font-size:22px;margin:0 0 6px}p{font-size:11px;color:#555}
+  table{border-collapse:collapse;width:100%;table-layout:fixed}.calendar{font-size:10px}.calendar th,.calendar td{border:1px solid #777;text-align:center;padding:5px 2px;height:54px}
+  .calendar thead th{height:42px;background:#f2f0eb}.calendar .staff{width:88px;background:#f7f4ee;font-size:12px}
+  .calendar .sat{background:#eaf3ff;color:#174b87}.calendar .sun{background:#fff0f0;color:#9a2929}
+  .calendar .work{line-height:1.35;font-weight:600}.calendar .work small{display:block;font-size:8px;color:#666;font-weight:400}.calendar .off{background:#f0f0f0;color:#666}.calendar .empty{background:#fff}
+  .bottom{display:flex;gap:18px;margin-top:18px;align-items:flex-start}.summary{width:48%;font-size:11px}.summary th,.summary td{border:1px solid #aaa;padding:6px;text-align:center}.summary th{background:#f2f0eb}
+  .totals{flex:1;background:#f5f1e8;padding:14px;border-radius:8px;font-size:13px}.big{font-size:18px;font-weight:bold;margin:8px 0}.note{font-size:9px;color:#555;margin-top:12px}
+  @page{size:A4 landscape;margin:8mm}@media print{body{padding:0}.calendar th,.calendar td{height:48px}}</style></head><body>
+  <h1>Sugar Tree Okinawa｜シフトカレンダー</h1><p>対象期間：${start} ～ ${end}　｜　空欄：店舗休業・シフト未登録　／　OFF：スタッフ休み</p>
+  <table class="calendar"><thead><tr><th class="staff">スタッフ</th>${headers}</tr></thead><tbody>${body}</tbody></table>
+  <div class="bottom"><table class="summary"><thead><tr><th>スタッフ</th><th>予定実働時間</th><th>給与予測</th></tr></thead><tbody>${sumRows}<tr><th>合計</th><th>${formatShiftHours(totalMinutes)}</th><th>${yen(totalPay)}</th></tr></tbody></table>
+  <div class="totals"><strong>期間集計</strong><div class="big">予定実働時間：${formatShiftHours(totalMinutes)}</div><div class="big">給与予測合計：${yen(totalPay)}</div>
+  <div class="note">※ 時給（円／時間）× 実働時間で計算。割増賃金は登録シフトに基づく概算です。税金・社会保険料等は含みません。</div></div></div>
+  <script>window.onload=()=>window.print();<\/script></body></html>`);
   w.document.close();
 }
 
