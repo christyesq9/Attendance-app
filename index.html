@@ -966,6 +966,7 @@ body.modal-open {
           </div>
         </div>
         <div class="shift-actions">
+          <button type="button" class="btn btn-primary" onclick="openBulkShiftModal()">＋ スタッフ別にまとめて入力</button>
           <button type="button" class="btn btn-primary" onclick="loadShiftSchedule()">シフト表を表示</button>
           <button type="button" class="btn btn-success" onclick="exportShiftExcel()">📊 Excel出力</button>
           <button type="button" class="btn btn-secondary" onclick="printShiftPDF()">📄 PDF / 印刷</button>
@@ -985,6 +986,27 @@ body.modal-open {
         <h3 id="shiftTableTitle">シフトカレンダー</h3>
         <p class="employee-meta">日付をタップすると、その日のスタッフ全員のシフトをまとめて編集できます。空欄はシフト未登録（店舗休業日など）です。</p>
         <div id="shiftScheduleList"><div class="empty">期間を選択して「シフト表を表示」を押してください。</div></div>
+      </div>
+
+      <div id="bulkShiftModal" class="modal-overlay hidden" onclick="if(event.target===this)closeBulkShiftModal()">
+        <div class="modal shift-day-modal">
+          <div class="modal-header">
+            <div><h2>スタッフ別・まとめてシフト入力</h2><p class="employee-meta">スタッフの希望日をまとめて選び、同じ勤務時間を一括設定できます。日ごとの時間変更も可能です。</p></div>
+            <button type="button" class="close-btn" onclick="closeBulkShiftModal()">×</button>
+          </div>
+          <div class="form-group"><label>スタッフ</label><select id="bulkShiftEmployee"></select></div>
+          <div class="form-group"><label style="display:flex;gap:8px;align-items:center"><input id="bulkSameTime" type="checkbox" checked onchange="toggleBulkSameTime()"> 全ての日を同じ勤務時間にする</label></div>
+          <div id="bulkCommonTime" class="shift-form-grid">
+            <div class="form-group"><label>開始</label><input id="bulkStartTime" type="time" value="10:00"></div>
+            <div class="form-group"><label>終了</label><input id="bulkEndTime" type="time" value="19:00"></div>
+            <div class="form-group"><label>休憩</label><select id="bulkBreak"><option value="0">0分</option><option value="15">15分</option><option value="30">30分</option><option value="45">45分</option><option value="60" selected>60分</option></select></div>
+          </div>
+          <div class="form-group"><label>勤務希望日を選択（チェックした日だけ登録）</label><div id="bulkShiftDates" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px;max-height:42vh;overflow:auto;padding:8px;border:1px solid #e3e7ec;border-radius:8px"></div></div>
+          <div class="shift-modal-actions">
+            <button type="button" class="btn btn-light" onclick="closeBulkShiftModal()">キャンセル</button>
+            <button type="button" class="btn btn-primary" id="saveBulkShiftButton" onclick="saveBulkShifts()">選択した日をまとめて保存</button>
+          </div>
+        </div>
       </div>
 
       <div id="shiftDateModal" class="modal-overlay hidden" onclick="if(event.target===this)closeShiftDateModal()">
@@ -7372,6 +7394,76 @@ async function saveShiftDate(){
     await loadShiftSchedule();
   }catch(error){console.error(error);alert('シフト保存に失敗しました。\n'+error.message);}
   finally{button.disabled=false;button.textContent='この日のシフトを保存';}
+}
+
+
+let bulkShiftDates = [];
+function openBulkShiftModal(){
+  const start=document.getElementById('shiftRangeStart').value;
+  const end=document.getElementById('shiftRangeEnd').value;
+  if(!start||!end||start>end) return alert('先にシフト管理の開始日・終了日を設定してください。');
+  const select=document.getElementById('bulkShiftEmployee');
+  select.innerHTML=employees.filter(e=>e.active!==false).map(e=>`<option value="${escapeHtml(String(e.id))}">${escapeHtml(e.name)}</option>`).join('');
+  if(!select.options.length) return alert('登録できるスタッフがいません。');
+  bulkShiftDates=[];
+  for(let d=start;d<=end;d=shiftDateAdd(d,1)) bulkShiftDates.push(d);
+  document.getElementById('bulkShiftDates').innerHTML=bulkShiftDates.map(d=>{
+    const dt=new Date(`${d}T12:00:00Z`);
+    const label=`${Number(d.slice(5,7))}/${Number(d.slice(8,10))} (${new Intl.DateTimeFormat('ja-JP',{weekday:'short',timeZone:'UTC'}).format(dt)})`;
+    return `<label style="display:flex;align-items:center;gap:8px;padding:7px;border:1px solid #e3e7ec;border-radius:7px"><input type="checkbox" class="bulk-date-check" value="${d}" checked><span>${label}</span></label>`;
+  }).join('');
+  document.getElementById('bulkSameTime').checked=true;
+  toggleBulkSameTime();
+  document.getElementById('bulkShiftModal').classList.remove('hidden');
+  document.body.classList.add('modal-open');
+}
+function closeBulkShiftModal(){
+  document.getElementById('bulkShiftModal').classList.add('hidden');
+  document.body.classList.remove('modal-open');
+}
+function toggleBulkSameTime(){
+  const same=document.getElementById('bulkSameTime').checked;
+  document.getElementById('bulkCommonTime').style.display=same?'grid':'none';
+  const host=document.getElementById('bulkShiftDates');
+  if(same){
+    host.querySelectorAll('.bulk-date-time').forEach(el=>el.remove());
+  }else{
+    host.querySelectorAll('label').forEach(label=>{
+      if(label.querySelector('.bulk-date-time')) return;
+      const date=label.querySelector('.bulk-date-check').value;
+      const existing=shiftRecords.find(r=>r.work_date===date && String(r.employee_id)===document.getElementById('bulkShiftEmployee').value);
+      const box=document.createElement('div'); box.className='bulk-date-time'; box.style.cssText='display:flex;gap:4px;flex-wrap:wrap;margin:5px 0 8px 26px';
+      box.innerHTML=`<input type="time" class="bulk-date-start" value="${existing?.start_time||'10:00'}" style="width:112px"><input type="time" class="bulk-date-end" value="${existing?.end_time||'19:00'}" style="width:112px"><select class="bulk-date-break" style="width:88px">${[0,15,30,45,60].map(n=>`<option value="${n}" ${(Number(existing?.break_minutes??60)===n)?'selected':''}>${n}分</option>`).join('')}</select>`;
+      label.insertAdjacentElement('afterend',box);
+    });
+  }
+}
+async function saveBulkShifts(){
+  const employeeId=document.getElementById('bulkShiftEmployee').value;
+  const employee=employees.find(e=>String(e.id)===employeeId);
+  const dates=[...document.querySelectorAll('.bulk-date-check:checked')].map(x=>x.value);
+  if(!employee||!dates.length) return alert('スタッフと勤務日を選択してください。');
+  const same=document.getElementById('bulkSameTime').checked;
+  const commonStart=document.getElementById('bulkStartTime').value;
+  const commonEnd=document.getElementById('bulkEndTime').value;
+  const commonBreak=Number(document.getElementById('bulkBreak').value);
+  const button=document.getElementById('saveBulkShiftButton');
+  button.disabled=true;button.textContent='保存中…';
+  try{
+    for(const date of dates){
+      const label=[...document.querySelectorAll('#bulkShiftDates label')].find(l=>l.querySelector('.bulk-date-check')?.value===date);
+      const start=same?commonStart:label?.nextElementSibling?.querySelector('.bulk-date-start')?.value;
+      const end=same?commonEnd:label?.nextElementSibling?.querySelector('.bulk-date-end')?.value;
+      const br=same?commonBreak:Number(label?.nextElementSibling?.querySelector('.bulk-date-break')?.value??60);
+      if(!start||!end||start===end) throw new Error(`${date} の勤務時間を確認してください。`);
+      const payload={employee_id:String(employee.id),employee_name:employee.name,work_date:date,status:'work',start_time:start,end_time:end,break_minutes:br,is_statutory_holiday:false};
+      await supabaseRequest('shift_schedules','POST','?on_conflict=employee_id,work_date',payload,{Prefer:'resolution=merge-duplicates,return=representation'});
+    }
+    closeBulkShiftModal();
+    await loadShiftSchedule();
+    alert(`${employee.name}さんのシフト ${dates.length}日分を保存しました。`);
+  }catch(error){console.error(error);alert('まとめて保存できませんでした。\n'+error.message);}
+  finally{button.disabled=false;button.textContent='選択した日をまとめて保存';}
 }
 
 function getShiftExportData() {
