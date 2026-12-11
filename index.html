@@ -584,6 +584,23 @@ body.modal-open {
 .shift-modal-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:18px;position:sticky;bottom:-20px;background:#fff;padding:14px 0 0}
 @media(max-width:720px){.shift-day-modal{padding:14px;max-height:94vh}.shift-day-row{grid-template-columns:1fr 62px 1fr 1fr;gap:6px}.shift-day-row .shift-day-name{grid-column:1}.shift-day-row .shift-day-enabled{grid-column:2}.shift-day-row .shift-day-time{grid-column:3 / span 2}.shift-day-row .shift-break-options{grid-column:1 / span 4}.shift-day-row .shift-day-status{grid-column:1 / span 4}.shift-day-row.header{display:none}.shift-modal-actions .btn{flex:1}}
 
+
+/* Availability monthly calendar + iPad-safe controls */
+.availability-month-calendar{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;margin:12px 0}
+.avail-weekday{font-size:12px;font-weight:700;text-align:center;padding:8px 2px;color:#555;background:#f1f3f5;border-radius:7px}
+.avail-day{min-width:0;min-height:72px;border:1px solid #d9dee5;border-radius:9px;background:#fff;padding:6px;display:flex;flex-direction:column;gap:4px;text-align:left}
+.avail-day .day-num{font-weight:700;font-size:14px}
+.avail-day .day-state{font-size:11px;line-height:1.25;overflow-wrap:anywhere;color:#555}
+.avail-day.selected{border:2px solid #198754;background:#edf8f1}
+.avail-day.anytime .day-state{color:#146c43;font-weight:700}
+.avail-day.timed .day-state{color:#174f9b;font-weight:700}
+.avail-day.outside{visibility:hidden;pointer-events:none}
+.avail-editor{grid-column:1/-1;border:1px solid #d9dee5;border-radius:10px;padding:12px;background:#f8f9fa;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.avail-editor label{font-size:13px;display:flex;flex-direction:column;gap:5px}
+.avail-editor input[type=time]{width:100%;min-height:42px}
+.manager-nav,.shift-actions,.shift-modal-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.manager-nav button,.shift-actions button,.shift-modal-actions button{margin:0;display:inline-flex;align-items:center;justify-content:center;white-space:normal;line-height:1.3;min-height:44px}
+@media(max-width:700px){.availability-month-calendar{gap:3px}.avail-day{min-height:62px;padding:4px}.avail-day .day-state{font-size:10px}.avail-editor{grid-template-columns:1fr}.manager-nav button,.shift-actions button{flex:1 1 180px}}
 </style>
 <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
 </head>
@@ -746,8 +763,8 @@ body.modal-open {
       <h2>🗓️ シフト希望の提出</h2>
       <p class="employee-meta">名前を選び、勤務できる日と時間を入力してください。「いつでもOK」なら時間指定は不要です。</p>
       <div class="form-group"><label>スタッフ名</label><select id="availabilityEmployee"><option value="">スタッフを選択してください</option></select></div>
-      <div class="form-group"><label>提出対象期間</label><div class="shift-form-grid"><input id="availabilityStart" type="date"><input id="availabilityEnd" type="date"></div></div>
-      <div id="availabilityDateRows" class="availability-date-list"><div class="empty">スタッフ名と期間を選択してください。</div></div>
+      <div class="form-group"><label>提出する月</label><input id="availabilityMonth" type="month"></div>
+      <div id="availabilityDateRows" class="availability-month-calendar"><div class="empty">スタッフ名を選択してください。</div></div>
       <button type="button" class="btn btn-primary" id="submitAvailabilityButton" onclick="submitAvailability()">希望シフトをまとめて提出</button>
       <div id="availabilityMessage" class="notice hidden"></div>
     </div>
@@ -989,7 +1006,7 @@ body.modal-open {
         <h2>📅 シフト管理</h2>
         <p class="employee-meta">既存スタッフを選択してシフトを入力します。出退勤・給与計算の既存データには影響しません。</p>
         <div class="shift-actions"><button type="button" class="btn btn-secondary" onclick="loadAvailabilitySubmissions()">📥 スタッフの希望シフトを確認</button></div>
-        <div id="availabilitySubmissions" class="empty">希望シフトの確認ボタンを押すと提出内容が表示されます。</div>
+        <div class="form-group"><label>希望シフト月</label><input id="availabilityReviewMonth" type="month" onchange="loadAvailabilitySubmissions()"></div><div id="availabilitySubmissions" class="empty">希望シフトの確認ボタンを押すと提出内容が表示されます。</div>
         <div class="shift-form-grid">
           <div class="form-group">
             <label>開始日</label>
@@ -6847,6 +6864,13 @@ document.addEventListener(
 
 async function initializeApp() {
 
+  const staffOnlyRoute = isStaffSubmissionRoute();
+  if (staffOnlyRoute) {
+    document.querySelectorAll(".screen").forEach(screen => screen.classList.add("hidden"));
+    document.getElementById("availabilityScreen").classList.remove("hidden");
+    document.querySelector("#availabilityScreen .container > button")?.classList.add("hidden");
+  }
+
   document
     .querySelectorAll(
       ".modal-overlay"
@@ -6896,6 +6920,18 @@ async function initializeApp() {
   }
 
   await loadEmployees();
+  const shiftStart=document.getElementById("shiftRangeStart");
+  const shiftEnd=document.getElementById("shiftRangeEnd");
+  if (shiftStart && shiftEnd && !shiftStart.value && !shiftEnd.value) {
+    const month=getJapanMonth();
+    shiftStart.value=month+"-01";
+    const [y,m]=month.split("-").map(Number);
+    shiftEnd.value=month+"-"+String(new Date(Date.UTC(y,m,0)).getUTCDate()).padStart(2,"0");
+  }
+  if (staffOnlyRoute) {
+    openAvailabilityPage();
+    document.querySelector("#availabilityScreen .container > button")?.classList.add("hidden");
+  }
 
 }
 
@@ -7091,7 +7127,7 @@ function resetShiftForm() {
   document.getElementById("shiftStartTime").value = "10:00";
   document.getElementById("shiftEndTime").value = "19:00";
   document.getElementById("shiftStatutoryHoliday").checked = false;
-  document.getElementById("shiftDate").value = document.getElementById("shiftRangeStart").value || getJapanDate();
+  document.getElementById("shiftDate").value = activeShiftModalDate || document.getElementById("shiftRangeStart").value || getJapanDate();
   toggleShiftTimeFields();
 }
 
@@ -7506,46 +7542,106 @@ async function saveBulkShifts(){
   finally{button.disabled=false;button.textContent='選択した日をまとめて保存';}
 }
 
-// Staff availability: one shared public page; name selection only.
+// Shared-link staff availability page. Dates are shown as a full calendar month.
+const STAFF_SUBMISSION_LINK_KEY = "sugar-tree-staff-submit-2026-private-link";
+function isStaffSubmissionRoute(){
+  return new URLSearchParams(location.search).get("staff") === STAFF_SUBMISSION_LINK_KEY;
+}
 function openAvailabilityPage(){
   const today=getJapanDate();
-  document.getElementById('availabilityStart').value=today;
-  document.getElementById('availabilityEnd').value=shiftDateAdd(today,13);
+  document.getElementById('availabilityMonth').value=today.slice(0,7);
   const sel=document.getElementById('availabilityEmployee');
   sel.innerHTML='<option value="">スタッフを選択してください</option>'+employees.filter(e=>e.active!==false).map(e=>`<option value="${escapeHtml(String(e.id))}">${escapeHtml(e.name)}</option>`).join('');
-  document.getElementById('availabilityDateRows').innerHTML='<div class="empty">スタッフ名を選択すると日付が表示されます。</div>';
   sel.onchange=renderAvailabilityDates;
-  document.getElementById('availabilityStart').onchange=renderAvailabilityDates;
-  document.getElementById('availabilityEnd').onchange=renderAvailabilityDates;
+  document.getElementById('availabilityMonth').onchange=renderAvailabilityDates;
   document.getElementById('availabilityMessage').classList.add('hidden');
+  document.getElementById('availabilityDateRows').innerHTML='<div class="empty">スタッフ名を選択してください。</div>';
   showScreen('availabilityScreen');
 }
 function renderAvailabilityDates(){
-  const start=document.getElementById('availabilityStart').value,end=document.getElementById('availabilityEnd').value;
-  if(!document.getElementById('availabilityEmployee').value||!start||!end||start>end){document.getElementById('availabilityDateRows').innerHTML='<div class="empty">スタッフ名と正しい期間を選択してください。</div>';return;}
-  const rows=[];
-  for(let d=start;d<=end;d=shiftDateAdd(d,1)){
-    const dt=new Date(`${d}T12:00:00Z`),wd=new Intl.DateTimeFormat('ja-JP',{weekday:'short',timeZone:'UTC'}).format(dt);
-    rows.push(`<div class="availability-date-row" data-date="${d}"><label class="availability-date-label"><input type="checkbox" class="availability-enabled"> ${Number(d.slice(5,7))}/${Number(d.slice(8,10))} (${wd})</label><label>開始 <input type="time" class="availability-start" value="10:00" disabled></label><label>終了 <input type="time" class="availability-end" value="19:00" disabled></label><label class="availability-anytime"><input type="checkbox" class="availability-anytime-check" disabled onchange="toggleAvailabilityAnytime(this)"> いつでもOK（時間はお店におまかせ）</label></div>`);
+  const employeeId=document.getElementById('availabilityEmployee').value;
+  const month=document.getElementById('availabilityMonth').value;
+  const host=document.getElementById('availabilityDateRows');
+  if(!employeeId||!month){host.innerHTML='<div class="empty">スタッフ名を選択してください。</div>';return;}
+  const [yy,mm]=month.split('-').map(Number);
+  const first=new Date(Date.UTC(yy,mm-1,1));
+  const daysInMonth=new Date(Date.UTC(yy,mm,0)).getUTCDate();
+  const offset=first.getUTCDay();
+  const heads=['日','月','火','水','木','金','土'].map(x=>`<div class="avail-weekday">${x}</div>`).join('');
+  const cells=[];
+  for(let i=0;i<offset;i++)cells.push('<div class="avail-day outside"></div>');
+  for(let day=1;day<=daysInMonth;day++){
+    const date=`${month}-${String(day).padStart(2,'0')}`;
+    cells.push(`<button type="button" class="avail-day" data-date="${date}" onclick="toggleAvailabilityDate(this)"><span class="day-num">${day}</span><span class="day-state">未選択</span></button>`);
   }
-  document.getElementById('availabilityDateRows').innerHTML=rows.join('');
-  document.querySelectorAll('.availability-enabled').forEach(cb=>cb.addEventListener('change',()=>{const row=cb.closest('.availability-date-row');row.querySelectorAll('input:not(.availability-enabled)').forEach(x=>x.disabled=!cb.checked);}));
+  host.innerHTML=heads+cells.join('');
 }
-function toggleAvailabilityAnytime(box){const row=box.closest('.availability-date-row');row.querySelector('.availability-start').disabled=box.checked||!row.querySelector('.availability-enabled').checked;row.querySelector('.availability-end').disabled=box.checked||!row.querySelector('.availability-enabled').checked;}
+function toggleAvailabilityDate(button){
+  const date=button.dataset.date;
+  const selected=button.classList.toggle('selected');
+  button.classList.remove('anytime','timed');
+  if(!selected){button.querySelector('.day-state').textContent='未選択';button.nextElementSibling?.classList.contains('avail-editor')&&button.nextElementSibling.remove();return;}
+  button.querySelector('.day-state').textContent='時間を入力';
+  const editor=document.createElement('div');editor.className='avail-editor';editor.dataset.date=date;
+  editor.innerHTML=`<label>出勤希望時間<input type="time" class="availability-start" value="10:00"></label><label>退勤希望時間<input type="time" class="availability-end" value="17:00"></label><label style="grid-column:1/-1;flex-direction:row;align-items:center"><input type="checkbox" class="availability-anytime-check" onchange="toggleAvailabilityAnytime(this)"> いつでもOK（時間はお店におまかせ）</label>`;
+  button.insertAdjacentElement('afterend',editor);
+}
+function toggleAvailabilityAnytime(box){
+  const editor=box.closest('.avail-editor');
+  editor.querySelector('.availability-start').disabled=box.checked;
+  editor.querySelector('.availability-end').disabled=box.checked;
+  const dayButton=editor.previousElementSibling;
+  dayButton.classList.toggle('anytime',box.checked);
+  dayButton.classList.toggle('timed',!box.checked);
+  dayButton.querySelector('.day-state').textContent=box.checked?'いつでもOK':`${editor.querySelector('.availability-start').value.slice(0,5).replace(':','-')}〜${editor.querySelector('.availability-end').value.slice(0,5).replace(':','-')}`;
+}
 async function submitAvailability(){
   const employeeId=document.getElementById('availabilityEmployee').value,employee=employees.find(e=>String(e.id)===employeeId);
-  const rows=[...document.querySelectorAll('#availabilityDateRows .availability-date-row')].filter(r=>r.querySelector('.availability-enabled').checked);
-  if(!employee)return alert('スタッフ名を選択してください。');if(!rows.length)return alert('勤務可能日を1日以上選択してください。');
-  const payload=rows.map(row=>{const anytime=row.querySelector('.availability-anytime-check').checked,start=row.querySelector('.availability-start').value,end=row.querySelector('.availability-end').value;if(!anytime&&(!start||!end||start===end))throw new Error(`${row.dataset.date} の開始・終了時刻を確認してください。`);return {employee_id:String(employee.id),employee_name:employee.name,work_date:row.dataset.date,anytime,start_time:anytime?null:start,end_time:anytime?null:end,status:'pending'};});
+  const editors=[...document.querySelectorAll('#availabilityDateRows .avail-editor')];
+  if(!employee)return alert('スタッフ名を選択してください。');
+  if(!editors.length)return alert('勤務可能日を1日以上選択してください。');
+  const payload=editors.map(editor=>{
+    const anytime=editor.querySelector('.availability-anytime-check').checked;
+    const start=editor.querySelector('.availability-start').value,end=editor.querySelector('.availability-end').value;
+    if(!anytime&&(!start||!end||start===end))throw new Error(`${editor.dataset.date} の開始・終了時刻を確認してください。`);
+    return {employee_id:String(employee.id),employee_name:employee.name,work_date:editor.dataset.date,anytime,start_time:anytime?null:start,end_time:anytime?null:end,status:'pending'};
+  });
   const button=document.getElementById('submitAvailabilityButton');button.disabled=true;button.textContent='提出中…';
-  try{for(const item of payload)await supabaseRequest('shift_availability','POST','?on_conflict=employee_id,work_date',item,{Prefer:'resolution=merge-duplicates,return=representation'});const msg=document.getElementById('availabilityMessage');msg.textContent=`${employee.name}さんの希望を${payload.length}日分提出しました。`;msg.classList.remove('hidden');document.getElementById('availabilityDateRows').querySelectorAll('.availability-enabled').forEach(x=>x.checked=false);document.getElementById('availabilityDateRows').querySelectorAll('input:not(.availability-enabled)').forEach(x=>x.disabled=true);}catch(e){alert('提出できませんでした。\n'+e.message);}finally{button.disabled=false;button.textContent='希望シフトをまとめて提出';}
+  try{
+    for(const item of payload)await supabaseRequest('shift_availability','POST','?on_conflict=employee_id,work_date',item,{Prefer:'resolution=merge-duplicates,return=representation'});
+    const msg=document.getElementById('availabilityMessage');msg.textContent=`${employee.name}さんの希望を${payload.length}日分提出しました。`;msg.classList.remove('hidden');
+    renderAvailabilityDates();
+  }catch(e){alert('提出できませんでした。\n'+e.message);}
+  finally{button.disabled=false;button.textContent='希望シフトをまとめて提出';}
 }
 async function loadAvailabilitySubmissions(){
   const host=document.getElementById('availabilitySubmissions');host.textContent='読み込み中…';
-  try{const rows=await supabaseRequest('shift_availability','GET','?select=*&order=work_date.asc');if(!rows.length){host.innerHTML='<div class="empty">提出はまだありません。</div>';return;}host.innerHTML=`<div style="overflow-x:auto"><table class="data-table"><thead><tr><th>日付</th><th>スタッフ</th><th>希望時間</th><th>状態</th><th>操作</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${escapeHtml(r.work_date)}</td><td>${escapeHtml(r.employee_name)}</td><td>${r.anytime?'いつでもOK':`${escapeHtml(r.start_time||'')}〜${escapeHtml(r.end_time||'')}`}</td><td>${escapeHtml(r.status)}</td><td><button class="btn btn-primary" type="button" onclick="approveAvailability('${escapeHtml(String(r.id))}')">シフトに反映</button></td></tr>`).join('')}</tbody></table></div>`;}catch(e){host.innerHTML=`<div class="notice">読み込みエラー：${escapeHtml(e.message)}<br>shift_availability テーブルのSQLを実行してください。</div>`;}
+  try{
+    const month=document.getElementById('availabilityReviewMonth')?.value||getJapanMonth();
+    const start=month+'-01';
+    const [yy,mm]=month.split('-').map(Number);
+    const end=month+'-'+String(new Date(Date.UTC(yy,mm,0)).getUTCDate()).padStart(2,'0');
+    const rows=await supabaseRequest('shift_availability','GET',`?select=*&work_date=gte.${start}&work_date=lte.${end}&order=work_date.asc,employee_name.asc`);
+    const byDate=new Map();
+    rows.forEach(r=>{if(!byDate.has(r.work_date))byDate.set(r.work_date,[]);byDate.get(r.work_date).push(r);});
+    const first=new Date(Date.UTC(yy,mm-1,1)),offset=first.getUTCDay(),days=new Date(Date.UTC(yy,mm,0)).getUTCDate();
+    const heads=['日','月','火','水','木','金','土'].map(x=>`<div class="avail-weekday">${x}</div>`).join('');
+    const cells=[];
+    for(let i=0;i<offset;i++)cells.push('<div class="avail-day outside"></div>');
+    for(let d=1;d<=days;d++){
+      const date=`${month}-${String(d).padStart(2,'0')}`;
+      const items=byDate.get(date)||[];
+      const labels=items.map(r=>`<div class="day-state ${r.anytime?'anytime':'timed'}">${escapeHtml(r.employee_name)} ${r.anytime?'いつでもOK':`${escapeHtml((r.start_time||'').slice(0,5).replace(':','-'))}〜${escapeHtml((r.end_time||'').slice(0,5).replace(':','-'))}`}${r.status==='scheduled'?' ✓':''}</div>`).join('');
+      cells.push(`<div class="avail-day ${items.length?'selected':''}" style="min-height:105px"><span class="day-num">${d}</span>${labels||'<span class="day-state">—</span>'}</div>`);
+    }
+    const actions=rows.length?`<div style="overflow-x:auto;margin-top:14px"><table class="data-table"><thead><tr><th>日付</th><th>スタッフ</th><th>希望</th><th>状態</th><th>操作</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${escapeHtml(r.work_date)}</td><td>${escapeHtml(r.employee_name)}</td><td>${r.anytime?'いつでもOK':`${escapeHtml(r.start_time||'')}〜${escapeHtml(r.end_time||'')}`}</td><td>${escapeHtml(r.status)}</td><td>${r.status==='scheduled'?'反映済み':`<button class="btn btn-primary" type="button" onclick="approveAvailability('${escapeHtml(String(r.id))}')">シフトに反映</button>`}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">この月の提出はまだありません。</div>';
+    host.innerHTML=`<div class="availability-month-calendar">${heads}${cells.join('')}</div>${actions}`;
+  }catch(e){host.innerHTML=`<div class="notice">読み込みエラー：${escapeHtml(e.message)}<br>shift_availability テーブルのSQLを実行してください。</div>`;}
 }
 async function approveAvailability(id){
-  try{const rows=await supabaseRequest('shift_availability','GET',`?id=eq.${encodeURIComponent(id)}&select=*`);const r=rows[0];if(!r)return;if(r.anytime)return alert('「いつでもOK」です。時間を決めてから、シフト管理ページで登録してください。');const payload={employee_id:r.employee_id,employee_name:r.employee_name,work_date:r.work_date,status:'work',start_time:r.start_time,end_time:r.end_time,break_minutes:0,is_statutory_holiday:false};await supabaseRequest('shift_schedules','POST','?on_conflict=employee_id,work_date',payload,{Prefer:'resolution=merge-duplicates,return=representation'});await supabaseRequest('shift_availability','PATCH',`?id=eq.${encodeURIComponent(id)}`,{status:'scheduled'});alert('シフトに反映しました。');await loadAvailabilitySubmissions();}catch(e){alert('反映できませんでした。\n'+e.message);}
+  try{const rows=await supabaseRequest('shift_availability','GET',`?id=eq.${encodeURIComponent(id)}&select=*`);const r=rows[0];if(!r)return;let startTime=r.start_time,endTime=r.end_time;
+   if(r.anytime){startTime=prompt(`${r.employee_name}さんの${r.work_date}の出勤時間を入力してください（例 10:00）`,'10:00');if(!startTime)return;endTime=prompt('退勤時間を入力してください（例 17:00）','17:00');if(!endTime)return;}
+   const payload={employee_id:r.employee_id,employee_name:r.employee_name,work_date:r.work_date,status:'work',start_time:startTime,end_time:endTime,break_minutes:0,is_statutory_holiday:false};await supabaseRequest('shift_schedules','POST','?on_conflict=employee_id,work_date',payload,{Prefer:'resolution=merge-duplicates,return=representation'});await supabaseRequest('shift_availability','PATCH',`?id=eq.${encodeURIComponent(id)}`,{status:'scheduled'});alert('シフトに反映しました。');await loadAvailabilitySubmissions();}catch(e){alert('反映できませんでした。\n'+e.message);}
 }
 
 function getShiftExportData() {
