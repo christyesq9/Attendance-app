@@ -766,6 +766,12 @@ body.modal-open {
       <div class="form-group"><label>スタッフ名</label><select id="availabilityEmployee"><option value="">スタッフを選択してください</option></select></div>
       <div class="form-group"><label>提出する月</label><input id="availabilityMonth" type="month"></div>
       <div id="availabilityDateRows" class="availability-month-calendar"><div class="empty">スタッフ名を選択してください。</div></div>
+      <section id="availabilitySubmissionSummary" class="card" style="margin-top:16px;padding:14px;display:none">
+        <h3 style="margin:0 0 8px">提出内容の確認</h3>
+        <p id="availabilitySummaryCount" class="employee-meta" style="margin:0 0 10px"></p>
+        <div id="availabilitySummaryDates"></div>
+        <p class="employee-meta" style="margin:10px 0 0">内容を確認してから「希望シフトをまとめて提出」を押してください。</p>
+      </section>
       <button type="button" class="btn btn-primary" id="submitAvailabilityButton" onclick="submitAvailability()">希望シフトをまとめて提出</button>
       <div id="availabilityMessage" class="notice hidden"></div>
       </div>
@@ -1032,7 +1038,7 @@ body.modal-open {
         </div>
         <div class="shift-actions">
           <button type="button" class="btn btn-primary" onclick="openBulkShiftModal()">＋ スタッフ別にまとめて入力</button>
-          <button type="button" class="btn btn-primary" onclick="loadShiftSchedule()">シフト表を表示</button>
+          <button type="button" class="btn btn-primary" onclick="loadShiftSchedule()">シフト表を表示</button><button type="button" class="btn btn-secondary" onclick="loadShiftSchedule()">🔄 確定シフトを更新</button>
           <button type="button" class="btn btn-success" onclick="exportShiftExcel()">📊 Excel出力</button>
           <button type="button" class="btn btn-secondary" onclick="printShiftPDF()">📄 PDF / 印刷</button>
         </div>
@@ -6987,6 +6993,9 @@ window.toggleAvailabilityAnytime = toggleAvailabilityAnytime;
 window.submitAvailability = submitAvailability;
 window.loadAvailabilitySubmissions = loadAvailabilitySubmissions;
 window.approveAvailability = approveAvailability;
+window.approveAvailabilityDate = approveAvailabilityDate;
+window.approveAllPendingAvailability = approveAllPendingAvailability;
+window.deleteAvailability = deleteAvailability;
 
 window.setManagerDate =
   setManagerDate;
@@ -7597,13 +7606,14 @@ function openAvailabilityPage(){
   document.getElementById('availabilityMonth').onchange=renderAvailabilityDates;
   document.getElementById('availabilityMessage').classList.add('hidden');
   document.getElementById('availabilityDateRows').innerHTML='<div class="empty">スタッフ名を選択してください。</div>';
+  document.getElementById('availabilitySubmissionSummary').style.display='none';
   showScreen('availabilityScreen');
 }
 function renderAvailabilityDates(){
   const employeeId=document.getElementById('availabilityEmployee').value;
   const month=document.getElementById('availabilityMonth').value;
   const host=document.getElementById('availabilityDateRows');
-  if(!employeeId||!month){host.innerHTML='<div class="empty">スタッフ名を選択してください。</div>';return;}
+  if(!employeeId||!month){host.innerHTML='<div class="empty">スタッフ名を選択してください。</div>';document.getElementById('availabilitySubmissionSummary').style.display='none';return;}
   const [yy,mm]=month.split('-').map(Number);
   const first=new Date(Date.UTC(yy,mm-1,1));
   const daysInMonth=new Date(Date.UTC(yy,mm,0)).getUTCDate();
@@ -7616,16 +7626,38 @@ function renderAvailabilityDates(){
     cells.push(`<button type="button" class="avail-day" data-date="${date}" onclick="toggleAvailabilityDate(this)"><span class="day-num">${day}</span><span class="day-state">未選択</span></button>`);
   }
   host.innerHTML=heads+cells.join('');
+  renderAvailabilitySummary();
+}
+function renderAvailabilitySummary(){
+  const summary=document.getElementById('availabilitySubmissionSummary');
+  const list=document.getElementById('availabilitySummaryDates');
+  const count=document.getElementById('availabilitySummaryCount');
+  if(!summary||!list||!count)return;
+  const editors=[...document.querySelectorAll('#availabilityDateRows .avail-editor')].sort((a,b)=>a.dataset.date.localeCompare(b.dataset.date));
+  if(!editors.length){summary.style.display='none';list.innerHTML='';count.textContent='';return;}
+  summary.style.display='block';
+  count.textContent=`選択した希望日：${editors.length}日`;
+  list.innerHTML=editors.map(editor=>{
+    const date=editor.dataset.date;
+    const anytime=editor.querySelector('.availability-anytime-check').checked;
+    const start=editor.querySelector('.availability-start').value;
+    const end=editor.querySelector('.availability-end').value;
+    const d=new Date(date+'T00:00:00');
+    const weekday=['日','月','火','水','木','金','土'][d.getDay()];
+    const time=anytime?'いつでもOK':`${escapeHtml(start||'未入力')}〜${escapeHtml(end||'未入力')}`;
+    return `<div style="display:flex;justify-content:space-between;gap:12px;padding:7px 0;border-bottom:1px solid var(--border,#ddd)"><span>${date}（${weekday}）</span><strong>${time}</strong></div>`;
+  }).join('');
 }
 function toggleAvailabilityDate(button){
   const date=button.dataset.date;
   const selected=button.classList.toggle('selected');
   button.classList.remove('anytime','timed');
-  if(!selected){button.querySelector('.day-state').textContent='未選択';button.nextElementSibling?.classList.contains('avail-editor')&&button.nextElementSibling.remove();return;}
+  if(!selected){button.querySelector('.day-state').textContent='未選択';button.nextElementSibling?.classList.contains('avail-editor')&&button.nextElementSibling.remove();renderAvailabilitySummary();return;}
   button.querySelector('.day-state').textContent='時間を入力';
   const editor=document.createElement('div');editor.className='avail-editor';editor.dataset.date=date;
-  editor.innerHTML=`<label>出勤希望時間<input type="time" class="availability-start" value="10:00"></label><label>退勤希望時間<input type="time" class="availability-end" value="17:00"></label><label style="grid-column:1/-1;flex-direction:row;align-items:center"><input type="checkbox" class="availability-anytime-check" onchange="toggleAvailabilityAnytime(this)"> いつでもOK（時間はお店におまかせ）</label>`;
+  editor.innerHTML=`<label>出勤希望時間<input type="time" class="availability-start" value="10:00" oninput="renderAvailabilitySummary()"></label><label>退勤希望時間<input type="time" class="availability-end" value="17:00" oninput="renderAvailabilitySummary()"></label><label style="grid-column:1/-1;flex-direction:row;align-items:center"><input type="checkbox" class="availability-anytime-check" onchange="toggleAvailabilityAnytime(this)"> いつでもOK（時間はお店におまかせ）</label>`;
   button.insertAdjacentElement('afterend',editor);
+  renderAvailabilitySummary();
 }
 function toggleAvailabilityAnytime(box){
   const editor=box.closest('.avail-editor');
@@ -7635,6 +7667,7 @@ function toggleAvailabilityAnytime(box){
   dayButton.classList.toggle('anytime',box.checked);
   dayButton.classList.toggle('timed',!box.checked);
   dayButton.querySelector('.day-state').textContent=box.checked?'いつでもOK':`${editor.querySelector('.availability-start').value.slice(0,5).replace(':','-')}〜${editor.querySelector('.availability-end').value.slice(0,5).replace(':','-')}`;
+  renderAvailabilitySummary();
 }
 async function submitAvailability(){
   const employeeId=document.getElementById('availabilityEmployee').value,employee=employees.find(e=>String(e.id)===employeeId);
@@ -7673,11 +7706,60 @@ async function loadAvailabilitySubmissions(){
       const date=`${month}-${String(d).padStart(2,'0')}`;
       const items=byDate.get(date)||[];
       const labels=items.map(r=>`<div class="day-state ${r.anytime?'anytime':'timed'}">${escapeHtml(r.employee_name)} ${r.anytime?'いつでもOK':`${escapeHtml((r.start_time||'').slice(0,5).replace(':','-'))}〜${escapeHtml((r.end_time||'').slice(0,5).replace(':','-'))}`}${r.status==='scheduled'?' ✓':''}</div>`).join('');
-      cells.push(`<div class="avail-day ${items.length?'selected':''}" style="min-height:105px"><span class="day-num">${d}</span>${labels||'<span class="day-state">—</span>'}</div>`);
+      cells.push(`<div class="avail-day ${items.length?'selected':''}" style="min-height:105px;cursor:pointer" role="button" tabindex="0" onclick="approveAvailabilityDate('${date}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();approveAvailabilityDate('${date}')}"><span class="day-num">${d}</span>${labels||'<span class="day-state">—</span>'}<small style="display:block;margin-top:5px;color:#477">クリックして操作</small></div>`);
     }
-    const actions=rows.length?`<div style="overflow-x:auto;margin-top:14px"><table class="data-table"><thead><tr><th>日付</th><th>スタッフ</th><th>希望</th><th>状態</th><th>操作</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${escapeHtml(r.work_date)}</td><td>${escapeHtml(r.employee_name)}</td><td>${r.anytime?'いつでもOK':`${escapeHtml(r.start_time||'')}〜${escapeHtml(r.end_time||'')}`}</td><td>${escapeHtml(r.status)}</td><td>${r.status==='scheduled'?'反映済み':`<button class="btn btn-primary" type="button" onclick="approveAvailability('${escapeHtml(String(r.id))}')">シフトに反映</button>`}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">この月の提出はまだありません。</div>';
-    host.innerHTML=`<div class="availability-month-calendar">${heads}${cells.join('')}</div>${actions}`;
+    const pendingCount=rows.filter(r=>r.status==='pending').length;
+    const actions=rows.length?`<div class="shift-actions" style="margin:12px 0"><button class="btn btn-success" type="button" ${pendingCount?'':'disabled'} onclick="approveAllPendingAvailability()">📥 この月の提出済み希望をすべて承認（${pendingCount}件）</button></div><div style="overflow-x:auto;margin-top:14px"><table class="data-table"><thead><tr><th>日付</th><th>スタッフ</th><th>希望</th><th>状態</th><th>操作</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${escapeHtml(r.work_date)}</td><td>${escapeHtml(r.employee_name)}</td><td>${r.anytime?'いつでもOK':`${escapeHtml(r.start_time||'')}〜${escapeHtml(r.end_time||'')}`}</td><td>${escapeHtml(r.status)}</td><td>${r.status==='scheduled'?'反映済み':`<button class="btn btn-primary" type="button" onclick="approveAvailability('${escapeHtml(String(r.id))}')">シフトに反映</button> <button class="btn btn-danger" type="button" onclick="deleteAvailability('${escapeHtml(String(r.id))}')">削除</button>`}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">この月の提出はまだありません。</div>';
+    host.innerHTML=`<div class="availability-month-calendar">${heads}${cells.join('')}</div><p class="employee-meta">カレンダーの日付をクリックすると、その日の希望をまとめて承認できます。</p>${actions}`;
   }catch(e){host.innerHTML=`<div class="notice">読み込みエラー：${escapeHtml(e.message)}<br>shift_availability テーブルのSQLを実行してください。</div>`;}
+}
+
+async function approveAvailabilityRows(rows, confirmMessage){
+  const pending=rows.filter(r=>r.status==='pending');
+  if(!pending.length){alert('承認できる未反映の希望はありません。');return;}
+  if(!confirm(`${confirmMessage}\n${pending.length}件の希望をシフトに反映します。よろしいですか？`))return;
+  let done=0, skipped=0, failed=[];
+  for(const r of pending){
+    let startTime=r.start_time,endTime=r.end_time;
+    if(r.anytime){
+      startTime=prompt(`${r.employee_name}さんの${r.work_date}の出勤時間（例 10:00）`,'10:00');
+      if(!startTime){skipped++;continue;}
+      endTime=prompt(`${r.employee_name}さんの${r.work_date}の退勤時間（例 17:00）`,'17:00');
+      if(!endTime){skipped++;continue;}
+    }
+    try{
+      const payload={employee_id:r.employee_id,employee_name:r.employee_name,work_date:r.work_date,status:'work',start_time:startTime,end_time:endTime,break_minutes:0,is_statutory_holiday:false};
+      await supabaseRequest('shift_schedules','POST','?on_conflict=employee_id,work_date',payload,{Prefer:'resolution=merge-duplicates,return=representation'});
+      await supabaseRequest('shift_availability','PATCH',`?id=eq.${encodeURIComponent(r.id)}`,{status:'scheduled'});
+      done++;
+    }catch(e){failed.push(`${r.employee_name} ${r.work_date}: ${e.message}`);}
+  }
+  alert(`承認完了：${done}件${skipped?`\\nスキップ：${skipped}件`:''}${failed.length?`\\n失敗：${failed.length}件\\n${failed.join('\\n')}`:''}\\n確定シフトを更新するには「確定シフトを更新」を押してください。`);
+  await loadAvailabilitySubmissions();
+}
+async function approveAvailabilityDate(date){
+  try{
+    const rows=await supabaseRequest('shift_availability','GET',`?select=*&work_date=eq.${encodeURIComponent(date)}&status=eq.pending&order=employee_name.asc`);
+    if(!rows.length){alert(`${date} の未反映の希望はありません。`);return;}
+    await approveAvailabilityRows(rows,`${date} の希望をすべて承認`);
+  }catch(e){alert('希望を読み込めませんでした。\\n'+e.message);}
+}
+async function approveAllPendingAvailability(){
+  try{
+    const month=document.getElementById('availabilityReviewMonth')?.value||getJapanMonth();
+    const [yy,mm]=month.split('-').map(Number);
+    const end=month+'-'+String(new Date(Date.UTC(yy,mm,0)).getUTCDate()).padStart(2,'0');
+    const rows=await supabaseRequest('shift_availability','GET',`?select=*&work_date=gte.${month}-01&work_date=lte.${end}&status=eq.pending&order=work_date.asc,employee_name.asc`);
+    await approveAvailabilityRows(rows,`${month} の提出済み希望をすべて承認`);
+  }catch(e){alert('希望を読み込めませんでした。\\n'+e.message);}
+}
+async function deleteAvailability(id){
+  if(!confirm('このスタッフの提出した希望日を削除しますか？この操作は元に戻せません。'))return;
+  try{
+    await supabaseRequest('shift_availability','DELETE',`?id=eq.${encodeURIComponent(id)}`);
+    alert('提出希望を削除しました。');
+    await loadAvailabilitySubmissions();
+  }catch(e){alert('削除できませんでした。\\n'+e.message);}
 }
 async function approveAvailability(id){
   try{const rows=await supabaseRequest('shift_availability','GET',`?id=eq.${encodeURIComponent(id)}&select=*`);const r=rows[0];if(!r)return;let startTime=r.start_time,endTime=r.end_time;
