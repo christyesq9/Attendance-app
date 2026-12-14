@@ -7785,7 +7785,7 @@ function getShiftExportData() {
     "日付": r.work_date,
     "曜日": new Intl.DateTimeFormat("ja-JP", {weekday:"short",timeZone:"UTC"}).format(new Date(`${r.work_date}T12:00:00Z`)),
     "スタッフ名": r.employeeName,
-    "勤務区分": r.status === "off" ? "OFF" : (r.is_statutory_holiday ? "法定休日" : "勤務"),
+    "勤務区分": r.status === "off" ? "OFF" : (r.status === "希望休" ? "希望休" : (r.status === "anytime" ? "何時でも" : (r.is_statutory_holiday ? "法定休日" : "勤務"))),
     "開始": r.start_time || "",
     "終了": r.end_time || "",
     "休憩(分)": Number(r.break_minutes || 0),
@@ -7841,7 +7841,11 @@ function printShiftPDF() {
     const r = byKey.get(`${e.name}|${d}`);
     if (!r) return `<td class="empty"></td>`;
     if (r["勤務区分"] === "OFF") return `<td class="off">OFF</td>`;
-    return `<td class="work">${escapeHtml(r["開始"])}<br>–${escapeHtml(r["終了"])}<small>休憩 ${Number(r["休憩(分)"]||0)}分</small></td>`;
+    if (r["勤務区分"] === "希望休") return `<td class="off">希望休</td>`;
+    if (r["勤務区分"] === "何時でも") return `<td class="work">何時でも<br>（6時間）</td>`;
+    const startTime = formatShiftClock(r["開始"]);
+    const endTime = formatShiftClock(r["終了"]);
+    return `<td class="work">${escapeHtml(startTime)}-${escapeHtml(endTime)}<small>休憩 ${Number(r["休憩(分)"]||0)}分</small></td>`;
   }).join("")}</tr>`).join("");
   const sums = new Map();
   rows.forEach(r => {
