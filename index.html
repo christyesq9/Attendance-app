@@ -1055,7 +1055,7 @@ body.modal-open {
 
       <div class="card">
         <h3 id="shiftTableTitle">シフトカレンダー</h3>
-        <p class="employee-meta">日付をタップすると、その日のスタッフ全員のシフトをまとめて編集できます。空欄はシフト未登録（店舗休業日など）です。</p>
+        <p class="employee-meta">日付をタップすると、その日のスタッフ全員のシフトをまとめて編集できます。何時でもは実働6時間として給与を計算します。希望を一括承認すると確定シフトに反映され、このカレンダーに表示されます。空欄はシフト未登録です。</p>
         <div id="shiftScheduleList"><div class="empty">期間を選択して「シフト表を表示」を押してください。</div></div>
       </div>
 
@@ -1065,7 +1065,7 @@ body.modal-open {
             <div><h2>スタッフ別・まとめてシフト入力</h2><p class="employee-meta">スタッフの希望日をまとめて選び、同じ勤務時間を一括設定できます。日ごとの時間変更も可能です。</p></div>
             <button type="button" class="close-btn" onclick="closeBulkShiftModal()">×</button>
           </div>
-          <div class="form-group"><label>スタッフ</label><select id="bulkShiftEmployee"></select></div>
+          <div class="form-group"><label>スタッフ</label><select id="bulkShiftEmployee" onchange="resetBulkShiftDateSelection()"></select></div>
           <div class="form-group"><label style="display:flex;gap:8px;align-items:center"><input id="bulkSameTime" type="checkbox" checked onchange="toggleBulkSameTime()"> 全ての日を同じ勤務時間にする</label></div>
           <div id="bulkCommonTime" class="shift-form-grid">
             <div class="form-group"><label>開始</label><input id="bulkStartTime" type="time" value="10:00"></div>
@@ -1083,7 +1083,7 @@ body.modal-open {
       <div id="shiftDateModal" class="modal-overlay hidden" onclick="if(event.target===this)closeShiftDateModal()">
         <div class="modal shift-day-modal">
           <div class="modal-header">
-            <div><h2 id="shiftDateModalTitle">日付のシフト</h2><p class="employee-meta">チェックを外すと空欄、OFFを選ぶと休日として登録されます。</p></div>
+            <div><h2 id="shiftDateModalTitle">日付のシフト</h2><p class="employee-meta">各スタッフごとに個別に設定できます。チェックを外すとそのスタッフだけ空欄、OFF／希望休は勤務時間なしで登録されます。</p></div>
             <button type="button" class="close-btn" onclick="closeShiftDateModal()">×</button>
           </div>
           <div id="shiftDateStaffRows"></div>
@@ -7248,7 +7248,7 @@ async function deleteShift(id) {
 }
 
 function shiftGrossMinutes(row) {
-  if (!row.start_time || !row.end_time || row.status === "off") return 0;
+  if (!row.start_time || !row.end_time || (row.status === "off" || row.status === "希望休")) return 0;
   const toMin = t => Number(t.slice(0,2)) * 60 + Number(t.slice(3,5));
   let duration = toMin(row.end_time) - toMin(row.start_time);
   if (duration <= 0) duration += 1440;
@@ -7256,7 +7256,7 @@ function shiftGrossMinutes(row) {
 }
 
 function shiftNightGrossMinutes(row) {
-  if (!row.start_time || !row.end_time || row.status === "off") return 0;
+  if (!row.start_time || !row.end_time || (row.status === "off" || row.status === "希望休")) return 0;
   const toMin = t => Number(t.slice(0,2)) * 60 + Number(t.slice(3,5));
   const start = toMin(row.start_time);
   let end = toMin(row.end_time);
@@ -7282,7 +7282,7 @@ function calculateShiftProjection(records) {
   const rows = records.map(r => {
     const gross = shiftGrossMinutes(r);
     const breakMin = Math.min(gross, Math.max(0, Number(r.break_minutes || 0)));
-    const net = r.status === "off" ? 0 : Math.max(0, gross - breakMin);
+    const net = (r.status === "off" || r.status === "希望休") ? 0 : Math.max(0, gross - breakMin);
     const nightGross = shiftNightGrossMinutes(r);
     const daytimeGross = Math.max(0, gross - nightGross);
     // Break placement is not entered in this version: assume breaks are taken in daytime first.
@@ -7304,7 +7304,7 @@ function calculateShiftProjection(records) {
   const groups = (keyFn) => {
     const map = new Map();
     rows.forEach(r => {
-      if (r.status === "off" || r.is_statutory_holiday || !r.netMinutes) return;
+      if (r.status === "off" || r.status === "希望休" || r.is_statutory_holiday || !r.netMinutes) return;
       const key = keyFn(r);
       if (!map.has(key)) map.set(key, []);
       map.get(key).push(r);
@@ -7364,6 +7364,11 @@ function yen(value) {
   return `¥${Math.round(value || 0).toLocaleString("ja-JP")}`;
 }
 
+function formatShiftClock(value) {
+  if(!value) return '';
+  return String(value).slice(0,5).replace(/:00$/, '').replace(/^0(?=\\d)/, '');
+}
+
 function formatShiftHours(minutes) {
   const n = Number(minutes || 0);
   return `${Math.floor(n/60)}時間${String(n%60).padStart(2,"0")}分`;
@@ -7405,12 +7410,12 @@ function renderShiftSchedule() {
     return `<th><button class="shift-date-head" style="color:${color}" onclick="openShiftDateModal('${d}')">${Number(d.slice(5,7))}/${Number(d.slice(8,10))}<br>${new Intl.DateTimeFormat("ja-JP",{weekday:"short",timeZone:"UTC"}).format(new Date(`${d}T12:00:00Z`))}</button></th>`;
   }).join("")}</tr></thead><tbody>${staffRows.map(e => `<tr><th class="staff-col">${escapeHtml(e.name)}</th>${dates.map(d => {
     const r = calc.find(x => String(x.employee_id) === String(e.id) && x.work_date === d);
-    const content = !r ? `<span class="shift-cell-empty"></span>` : r.status === "off" ? `<span class="shift-cell-off">OFF</span>` : `<span class="shift-cell-time">${escapeHtml((r.start_time||"").slice(0,5))}<br>～${escapeHtml((r.end_time||"").slice(0,5))}</span>`;
+    const content = !r ? `<span class="shift-cell-empty"></span>` : (r.status === "off" || r.status === "希望休") ? `<span class="shift-cell-off">${r.status==="希望休"?"希望休":"OFF"}</span>` : `<span class="shift-cell-time">${escapeHtml((r.start_time||"").slice(0,5))}<br>～${escapeHtml((r.end_time||"").slice(0,5))}</span>`;
     return `<td onclick="openShiftDateModal('${d}')">${content}</td>`;
   }).join("")}</tr>`).join("")}</tbody></table></div>`;
   const detail = `<h3 style="margin-top:22px">シフト詳細・給与予測</h3><div class="table-wrap"><table><thead><tr><th>日付</th><th>スタッフ</th><th>勤務</th><th>休憩</th><th>実働</th><th>時給</th><th>割増対象</th><th>給与予測</th><th>操作</th></tr></thead><tbody>
     ${calc.map(r => {
-      const work = r.status === "off" ? `<span class="shift-off">OFF</span>` : `${escapeHtml((r.start_time||"").slice(0,5))}–${escapeHtml((r.end_time||"").slice(0,5))}${r.is_statutory_holiday ? "<br><small>法定休日</small>" : ""}`;
+      const work = (r.status === "off" || r.status === "希望休") ? `<span class="shift-off">${r.status==="希望休"?"希望休":"OFF"}</span>` : `${r.status==="anytime"?"何時でも（実働6時間）":`${escapeHtml(formatShiftClock(r.start_time))}–${escapeHtml(formatShiftClock(r.end_time))}`}${r.is_statutory_holiday ? "<br><small>法定休日</small>" : ""}`;
       const premiums = r.status === "off" ? "-" : [r.dailyOvertimeMinutes+r.weeklyOvertimeMinutes ? `時間外 ${formatShiftHours(r.dailyOvertimeMinutes+r.weeklyOvertimeMinutes)}` : "", r.nightMinutes ? `深夜 ${formatShiftHours(r.nightMinutes)}` : "", r.is_statutory_holiday ? "休日35%" : ""].filter(Boolean).join("<br>") || "-";
       return `<tr><td>${formatJapanDate(r.work_date)}</td><td>${escapeHtml(r.employeeName)}</td><td>${work}</td><td>${r.break_minutes||0}分</td><td>${formatShiftHours(r.netMinutes)}</td><td>${yen(r.rate)}</td><td>${premiums}</td><td><strong>${yen(r.projectedPay)}</strong></td><td><div class="shift-actions"><button class="btn btn-small btn-light" onclick="openShiftDateModal('${r.work_date}')">日付を編集</button><button class="btn btn-small btn-danger" onclick="deleteShift('${r.id}')">削除</button></div></td></tr>`;
     }).join("")}
@@ -7430,11 +7435,11 @@ function openShiftDateModal(date) {
     const enabled = !!r;
     const status = r?.status || "work";
     const br = Number(r?.break_minutes ?? 60);
-    return `<div class="shift-day-row ${!enabled?'is-disabled':''} ${status==='off'?'is-off':''}" data-employee-id="${escapeHtml(String(e.id))}">
+    return `<div class="shift-day-row ${!enabled?'is-disabled':''} ${(status==='off'||status==='希望休')?'is-off':''}" data-employee-id="${escapeHtml(String(e.id))}">
       <div class="shift-day-name">${escapeHtml(e.name)}</div>
       <div class="shift-day-enabled"><label style="display:flex;align-items:center;gap:5px;font-size:13px"><input type="checkbox" class="shift-enabled" ${enabled?'checked':''} onchange="toggleShiftDayRow(this)">設定</label></div>
-      <div class="shift-day-time" style="display:flex;align-items:center;gap:5px"><input type="time" class="shift-start" value="${escapeHtml(r?.start_time || '10:00')}"><span>～</span><input type="time" class="shift-end" value="${escapeHtml(r?.end_time || '19:00')}"></div>
-      <div class="shift-day-status"><select class="shift-status" onchange="toggleShiftDayStatus(this)"><option value="work" ${status==='work'?'selected':''}>勤務</option><option value="off" ${status==='off'?'selected':''}>OFF</option></select></div>
+      <div class="shift-day-time" style="display:flex;align-items:center;gap:5px"><input type="time" class="shift-start" value="${escapeHtml(r?.status==='anytime'?'10:00':(r?.start_time || '10:00'))}"><span>～</span><input type="time" class="shift-end" value="${escapeHtml(r?.status==='anytime'?'16:00':(r?.end_time || '19:00'))}"></div>
+      <div class="shift-day-status"><select class="shift-status" onchange="toggleShiftDayStatus(this)"><option value="work" ${status==='work'?'selected':''}>勤務</option><option value="off" ${status==='off'?'selected':''}>OFF</option><option value="希望休" ${status==='希望休'?'selected':''}>希望休</option><option value="anytime" ${status==='anytime'?'selected':''}>何時でも（実働6時間）</option></select></div>
       <div class="shift-break-options">${SHIFT_BREAK_CHOICES.map(n=>`<button type="button" class="shift-break-btn ${br===n?'active':''}" data-minutes="${n}" onclick="chooseShiftBreak(this)">${n}分</button>`).join('')}</div>
       <input type="hidden" class="shift-break-value" value="${SHIFT_BREAK_CHOICES.includes(br)?br:60}">
       <input type="checkbox" class="shift-holiday" title="法定休日" ${r?.is_statutory_holiday?'checked':''} style="display:none">
@@ -7456,7 +7461,8 @@ function toggleShiftDayRow(box){
 }
 function toggleShiftDayStatus(select){
   const row=select.closest('.shift-day-row');
-  row.classList.toggle('is-off',select.value==='off');
+  row.classList.toggle('is-off',select.value==='off'||select.value==='希望休');
+  if(select.value==='anytime'){row.querySelector('.shift-start').value='10:00';row.querySelector('.shift-end').value='16:00';row.querySelector('.shift-break-value').value='0';row.querySelectorAll('.shift-break-btn').forEach(b=>b.classList.toggle('active',b.dataset.minutes==='0'));}
 }
 function chooseShiftBreak(button){
   const row=button.closest('.shift-day-row');
@@ -7479,11 +7485,12 @@ async function saveShiftDate(){
       }
       const employee=employees.find(e=>String(e.id)===employeeId);
       const status=row.querySelector('.shift-status').value;
+      const isAnytime=status==='anytime';
       const payload={employee_id:employeeId,employee_name:employee?.name||existing?.employee_name||'',work_date:activeShiftModalDate,status,
-        start_time:status==='off'?null:row.querySelector('.shift-start').value,
-        end_time:status==='off'?null:row.querySelector('.shift-end').value,
-        break_minutes:status==='off'?0:Number(row.querySelector('.shift-break-value').value||0),
-        is_statutory_holiday:status==='off'?false:row.querySelector('.shift-holiday').checked};
+        start_time:(status==='off'||status==='希望休')?null:(isAnytime?'10:00':row.querySelector('.shift-start').value),
+        end_time:(status==='off'||status==='希望休')?null:(isAnytime?'16:00':row.querySelector('.shift-end').value),
+        break_minutes:(status==='off'||status==='希望休'||isAnytime)?0:Number(row.querySelector('.shift-break-value').value||0),
+        is_statutory_holiday:(status==='off'||status==='希望休')?false:row.querySelector('.shift-holiday').checked};
       if(status==='work' && (!payload.start_time || !payload.end_time || payload.start_time===payload.end_time)) throw new Error(`${payload.employee_name}さんの勤務時間を確認してください。`);
       if(existing) await supabaseRequest('shift_schedules','PATCH',`?id=eq.${encodeURIComponent(existing.id)}`,payload);
       else await supabaseRequest('shift_schedules','POST','?on_conflict=employee_id,work_date',payload,{Prefer:'resolution=merge-duplicates,return=representation'});
@@ -7518,6 +7525,12 @@ function openBulkShiftModal(){
 function closeBulkShiftModal(){
   document.getElementById('bulkShiftModal').classList.add('hidden');
   document.body.classList.remove('modal-open');
+}
+function resetBulkShiftDateSelection(){
+  // Date selections belong to the currently selected employee; never carry checks to another staff member.
+  document.querySelectorAll('#bulkShiftDates .bulk-date-check').forEach(box=>{box.checked=false;});
+  document.querySelectorAll('#bulkShiftDates .bulk-date-time').forEach(el=>el.remove());
+  if(!document.getElementById('bulkSameTime').checked) toggleBulkSameTime();
 }
 function toggleBulkSameTime(){
   const same=document.getElementById('bulkSameTime').checked;
@@ -7689,28 +7702,26 @@ async function submitAvailability(){
   finally{button.disabled=false;button.textContent='希望シフトをまとめて提出';}
 }
 async function loadAvailabilitySubmissions(){
-  const host=document.getElementById('availabilitySubmissions');host.textContent='読み込み中…';
+  const host=document.getElementById('availabilitySubmissions');
+  host.textContent='読み込み中…';
   try{
     const month=document.getElementById('availabilityReviewMonth')?.value||getJapanMonth();
     const start=month+'-01';
     const [yy,mm]=month.split('-').map(Number);
     const end=month+'-'+String(new Date(Date.UTC(yy,mm,0)).getUTCDate()).padStart(2,'0');
     const rows=await supabaseRequest('shift_availability','GET',`?select=*&work_date=gte.${start}&work_date=lte.${end}&order=work_date.asc,employee_name.asc`);
-    const byDate=new Map();
-    rows.forEach(r=>{if(!byDate.has(r.work_date))byDate.set(r.work_date,[]);byDate.get(r.work_date).push(r);});
-    const first=new Date(Date.UTC(yy,mm-1,1)),offset=first.getUTCDay(),days=new Date(Date.UTC(yy,mm,0)).getUTCDate();
-    const heads=['日','月','火','水','木','金','土'].map(x=>`<div class="avail-weekday">${x}</div>`).join('');
-    const cells=[];
-    for(let i=0;i<offset;i++)cells.push('<div class="avail-day outside"></div>');
-    for(let d=1;d<=days;d++){
-      const date=`${month}-${String(d).padStart(2,'0')}`;
-      const items=byDate.get(date)||[];
-      const labels=items.map(r=>`<div class="day-state ${r.anytime?'anytime':'timed'}">${escapeHtml(r.employee_name)} ${r.anytime?'いつでもOK':`${escapeHtml((r.start_time||'').slice(0,5).replace(':','-'))}〜${escapeHtml((r.end_time||'').slice(0,5).replace(':','-'))}`}${r.status==='scheduled'?' ✓':''}</div>`).join('');
-      cells.push(`<div class="avail-day ${items.length?'selected':''}" style="min-height:105px;cursor:pointer" role="button" tabindex="0" onclick="approveAvailabilityDate('${date}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();approveAvailabilityDate('${date}')}"><span class="day-num">${d}</span>${labels||'<span class="day-state">—</span>'}<small style="display:block;margin-top:5px;color:#477">クリックして操作</small></div>`);
-    }
-    const pendingCount=rows.filter(r=>r.status==='pending').length;
-    const actions=rows.length?`<div class="shift-actions" style="margin:12px 0"><button class="btn btn-success" type="button" ${pendingCount?'':'disabled'} onclick="approveAllPendingAvailability()">📥 この月の提出済み希望をすべて承認（${pendingCount}件）</button></div><div style="overflow-x:auto;margin-top:14px"><table class="data-table"><thead><tr><th>日付</th><th>スタッフ</th><th>希望</th><th>状態</th><th>操作</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${escapeHtml(r.work_date)}</td><td>${escapeHtml(r.employee_name)}</td><td>${r.anytime?'いつでもOK':`${escapeHtml(r.start_time||'')}〜${escapeHtml(r.end_time||'')}`}</td><td>${escapeHtml(r.status)}</td><td>${r.status==='scheduled'?'反映済み':`<button class="btn btn-primary" type="button" onclick="approveAvailability('${escapeHtml(String(r.id))}')">シフトに反映</button> <button class="btn btn-danger" type="button" onclick="deleteAvailability('${escapeHtml(String(r.id))}')">削除</button>`}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">この月の提出はまだありません。</div>';
-    host.innerHTML=`<div class="availability-month-calendar">${heads}${cells.join('')}</div><p class="employee-meta">カレンダーの日付をクリックすると、その日の希望をまとめて承認できます。</p>${actions}`;
+    const activeStaff=employees.filter(e=>e.active!==false);
+    const staffRows=activeStaff.map(e=>{
+      const mine=rows.filter(r=>String(r.employee_id)===String(e.id));
+      const submitted=mine.length>0;
+      const pending=mine.filter(r=>r.status==='pending').length;
+      const approved=mine.filter(r=>r.status==='scheduled').length;
+      return `<tr><td>${escapeHtml(e.name)}</td><td>${submitted?'<span style="color:#16834a;font-weight:700">提出済み</span>':'<span style="color:#a66b00">未提出</span>'}</td><td>${mine.length}日</td><td>${pending}件</td><td>${approved}件</td></tr>`;
+    }).join('');
+    const pendingRows=rows.filter(r=>r.status==='pending');
+    const pendingCount=pendingRows.length;
+    const actions=rows.length?`<div class="shift-actions" style="margin:12px 0"><button class="btn btn-success" type="button" ${pendingCount?'':'disabled'} onclick="approveAllPendingAvailability()">📥 この月の提出済み希望をすべて承認（${pendingCount}件）</button></div><div style="overflow-x:auto;margin-top:14px"><table class="data-table"><thead><tr><th>日付</th><th>スタッフ</th><th>希望</th><th>状態</th><th>操作</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${escapeHtml(r.work_date)}</td><td>${escapeHtml(r.employee_name)}</td><td>${r.anytime?'いつでもOK':`${escapeHtml(r.start_time||'')}〜${escapeHtml(r.end_time||'')}`}</td><td>${escapeHtml(r.status==='scheduled'?'承認済み':'未承認')}</td><td>${r.status==='scheduled'?'確定済み':`<button class="btn btn-primary" type="button" onclick="approveAvailability('${escapeHtml(String(r.id))}')">承認</button> <button class="btn btn-danger" type="button" onclick="deleteAvailability('${escapeHtml(String(r.id))}')">削除</button>`}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">この月の提出はまだありません。</div>';
+    host.innerHTML=`<h3 style="margin:10px 0">👥 スタッフ提出状況（${month}）</h3><div style="overflow-x:auto"><table class="data-table"><thead><tr><th>スタッフ</th><th>提出状況</th><th>提出日数</th><th>未承認</th><th>承認済み</th></tr></thead><tbody>${staffRows||'<tr><td colspan="5">スタッフが登録されていません。</td></tr>'}</tbody></table></div><h3 style="margin:20px 0 8px">📥 提出された希望一覧</h3>${actions}`;
   }catch(e){host.innerHTML=`<div class="notice">読み込みエラー：${escapeHtml(e.message)}<br>shift_availability テーブルのSQLを実行してください。</div>`;}
 }
 
@@ -7736,6 +7747,7 @@ async function approveAvailabilityRows(rows, confirmMessage){
   }
   alert(`承認完了：${done}件${skipped?`\\nスキップ：${skipped}件`:''}${failed.length?`\\n失敗：${failed.length}件\\n${failed.join('\\n')}`:''}\\n確定シフトを更新するには「確定シフトを更新」を押してください。`);
   await loadAvailabilitySubmissions();
+  await loadShiftSchedule();
 }
 async function approveAvailabilityDate(date){
   try{
@@ -7764,7 +7776,7 @@ async function deleteAvailability(id){
 async function approveAvailability(id){
   try{const rows=await supabaseRequest('shift_availability','GET',`?id=eq.${encodeURIComponent(id)}&select=*`);const r=rows[0];if(!r)return;let startTime=r.start_time,endTime=r.end_time;
    if(r.anytime){startTime=prompt(`${r.employee_name}さんの${r.work_date}の出勤時間を入力してください（例 10:00）`,'10:00');if(!startTime)return;endTime=prompt('退勤時間を入力してください（例 17:00）','17:00');if(!endTime)return;}
-   const payload={employee_id:r.employee_id,employee_name:r.employee_name,work_date:r.work_date,status:'work',start_time:startTime,end_time:endTime,break_minutes:0,is_statutory_holiday:false};await supabaseRequest('shift_schedules','POST','?on_conflict=employee_id,work_date',payload,{Prefer:'resolution=merge-duplicates,return=representation'});await supabaseRequest('shift_availability','PATCH',`?id=eq.${encodeURIComponent(id)}`,{status:'scheduled'});alert('シフトに反映しました。');await loadAvailabilitySubmissions();}catch(e){alert('反映できませんでした。\n'+e.message);}
+   const payload={employee_id:r.employee_id,employee_name:r.employee_name,work_date:r.work_date,status:'work',start_time:startTime,end_time:endTime,break_minutes:0,is_statutory_holiday:false};await supabaseRequest('shift_schedules','POST','?on_conflict=employee_id,work_date',payload,{Prefer:'resolution=merge-duplicates,return=representation'});await supabaseRequest('shift_availability','PATCH',`?id=eq.${encodeURIComponent(id)}`,{status:'scheduled'});alert('シフトに反映しました。');await loadAvailabilitySubmissions();await loadShiftSchedule();}catch(e){alert('反映できませんでした。\n'+e.message);}
 }
 
 function getShiftExportData() {
