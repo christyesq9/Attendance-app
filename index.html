@@ -7366,7 +7366,7 @@ function yen(value) {
 
 function formatShiftClock(value) {
   if(!value) return '';
-  return String(value).slice(0,5).replace(/:00$/, '').replace(/^0(?=\\d)/, '');
+  return String(value).slice(0,5).replace(/:00$/, '').replace(/^0(?=\d)/, '');
 }
 
 function formatShiftHours(minutes) {
@@ -7410,7 +7410,7 @@ function renderShiftSchedule() {
     return `<th><button class="shift-date-head" style="color:${color}" onclick="openShiftDateModal('${d}')">${Number(d.slice(5,7))}/${Number(d.slice(8,10))}<br>${new Intl.DateTimeFormat("ja-JP",{weekday:"short",timeZone:"UTC"}).format(new Date(`${d}T12:00:00Z`))}</button></th>`;
   }).join("")}</tr></thead><tbody>${staffRows.map(e => `<tr><th class="staff-col">${escapeHtml(e.name)}</th>${dates.map(d => {
     const r = calc.find(x => String(x.employee_id) === String(e.id) && x.work_date === d);
-    const content = !r ? `<span class="shift-cell-empty"></span>` : (r.status === "off" || r.status === "希望休") ? `<span class="shift-cell-off">${r.status==="希望休"?"希望休":"OFF"}</span>` : `<span class="shift-cell-time">${escapeHtml((r.start_time||"").slice(0,5))}<br>～${escapeHtml((r.end_time||"").slice(0,5))}</span>`;
+    const content = !r ? `<span class="shift-cell-empty"></span>` : (r.status === "off" || r.status === "希望休") ? `<span class="shift-cell-off">${r.status==="希望休"?"希望休":"OFF"}</span>` : r.status === "anytime" ? `<span class="shift-cell-time">何時でも<br>（6時間）</span>` : `<span class="shift-cell-time">${escapeHtml(formatShiftClock(r.start_time))}<br>～${escapeHtml(formatShiftClock(r.end_time))}</span>`;
     return `<td onclick="openShiftDateModal('${d}')">${content}</td>`;
   }).join("")}</tr>`).join("")}</tbody></table></div>`;
   const detail = `<h3 style="margin-top:22px">シフト詳細・給与予測</h3><div class="table-wrap"><table><thead><tr><th>日付</th><th>スタッフ</th><th>勤務</th><th>休憩</th><th>実働</th><th>時給</th><th>割増対象</th><th>給与予測</th><th>操作</th></tr></thead><tbody>
